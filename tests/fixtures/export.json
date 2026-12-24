@@ -1,0 +1,15 @@
+{
+  "db": {
+    "host": "localhost",
+    "port": 3306,
+    "name": "test",
+    "user": "reader",
+    "password": ""
+  },
+  "page_size": 1000,
+  "default_kind": "all",
+  "allowed_album_ids": null,
+  "connect_timeout_s": 10,
+  "read_timeout_s": 300,
+  "progress_interval_s": 5
+}

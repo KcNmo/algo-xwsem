@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "有效素材与分片位置 v1",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "enum": [
+        "finished",
+        "segment"
+      ]
+    },
+    "album_id": {
+      "type": "string"
+    },
+    "asset_id": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    },
+    "content_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "feature_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "pos": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "missing": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "video",
+          "script",
+          "creative_idea",
+          "hook",
+          "story",
+          "pain",
+          "solution",
+          "benefit",
+          "proof",
+          "presentation"
+        ]
+      }
+    },
+    "scope_id": {
+      "type": [
+        "string",
+        "integer"
+      ]
+    },
+    "part_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "_seconds": {
+      "type": "number"
+    },
+    "_audio": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "kind",
+    "album_id",
+    "asset_id",
+    "version",
+    "content_id",
+    "feature_id",
+    "pos",
+    "missing",
+    "scope_id",
+    "part_id",
+    "_seconds",
+    "_audio"
+  ]
+}

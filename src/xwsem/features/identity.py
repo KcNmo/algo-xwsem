@@ -17,7 +17,7 @@ def valid_sha(value):
 
 def clean(row):
     return {k: v for k, v in row.items() if k not in
-            {"_part", "_seconds", "_audio", "pos", "missing", "feature_id", "stage", "error", "asr_result", "audio_file_pid"}}
+            {"_part", "part_id", "_seconds", "_audio", "pos", "missing", "feature_id", "stage", "error", "asr_result", "audio_file_pid"}}
 
 
 def dependency(facts, paths):

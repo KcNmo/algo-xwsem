@@ -28,6 +28,6 @@ package-dir = {"" = "src", "xwsem.configs" = "configs", "xwsem.prompts" = "promp
 
 [tool.setuptools.package-data]
 "xwsem.evaluation.business" = ["template.html"]
-"xwsem.configs" = ["features/base.json", "inference.json", "embedding.json", "similarity.json", "business.json", "storage.example.json"]
+"xwsem.configs" = ["features/base.json", "inference.json", "embedding.json", "similarity.json", "business.json", "storage.example.json", "export.defaults.json"]
 "xwsem.prompts" = ["*.txt"]
 "xwsem.schemas" = ["*.json"]

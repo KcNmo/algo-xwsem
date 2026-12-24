@@ -92,8 +92,8 @@ class Store:
 
 
 def open_store(directory, *, allow_partial=False):
-    from .index import Library, STATE
-    if (Path(directory) / STATE).is_file():
+    from .index import Library, is_library
+    if is_library(directory):
         return Library(directory)
     return Store(directory, allow_partial=allow_partial)
 

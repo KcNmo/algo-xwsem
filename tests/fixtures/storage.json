@@ -2,9 +2,9 @@
   "cos": {
     "region": "ap-beijing",
     "bucket": "zyb-toufang-1253445850",
-    "secretId": null,
-    "secretKey": null,
-    "token": null,
+    "secretId": "",
+    "secretKey": "",
+    "token": "",
     "origins": [
       "http://zyb-toufang-1253445850.cos.ap-beijing.myqcloud.com"
     ],
@@ -14,10 +14,10 @@
   "output": {
     "region": "ap-beijing",
     "bucket": "zyb-toufang-dmp-1253445850",
-    "secretId": null,
-    "secretKey": null,
-    "token": null,
-    "prefix": "xwsem/phase1",
+    "secretId": "",
+    "secretKey": "",
+    "token": "",
+    "prefix": "xwsem",
     "readback": "cos+zos"
   },
   "zos": {

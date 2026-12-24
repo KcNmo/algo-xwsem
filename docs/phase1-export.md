@@ -1,5 +1,51 @@
 # 一期数据准备与全量导出
 
+> 5090 项目工作目录为 `/data/rd/dingqingguo01/algo-xwsem`，运行数据默认写入 `/data/xwsem`。生产批次请使用[统一入口](phase1-tencent-cloud-5090.md)及[正式库目录](library.md)。下文 `data/` 和 `work/` 是手动指定的独立作业示例，不能直接作为一键流程的分区批次。
+
+## 成片创建日期
+
+默认处理**北京时间 2026-12-09 至 2026-12-23** 创建的成片，含首尾两天。这是截至 2026-12-23 的 15 个完整自然日，日期固定，后续运行不滚动。[手动 UDA SQL](xwsem-finished-snapshot-range.spark.sql) 使用同一范围，每日 UDA 全量任务不受影响。导出机和 5090 使用相同的日期设置。按优先级读取 `XWSEM_EXPORT_CONFIG` 指向的文件、`configs/export.json` 或[无凭据默认配置](../configs/export.defaults.json)。已有本机配置时，在顶层加入以下字段，保留其他设置。
+
+```json
+{
+  "finished_time_range": {
+    "start_date": "2026-12-09",
+    "end_date": "2026-12-23"
+  }
+}
+```
+
+- 按成片 `create_time`（Unix 秒）判断。起止日都包含，同一天表示完整一天。例如结束日填 `2026-12-23`，会取到 12 月 24 日零点之前。任一端为 `null` 表示该侧不限。两端均为 `null` 或旧配置完全缺少此字段时保持全历史。起止日颠倒或日期无效会报错。
+- MySQL 的全量统计、分页、每日变更、新专辑补录和全量对账共用范围。还需满足 `create_time < cutoff_s`。创建日期不限制后续更新或删除的发生日期。视频物料和独立媒体审核导出沿用原规则。
+- [CSV 首次建库与追加导入](phase1-csv-import.md)按清单和专辑授权处理，可包含范围外的成片。导入时保留首次日期配置，后续首次接入 UDA 或 MySQL 时按该配置扫描。
+- 5090 的 `inspect`、`plan`、`run` 按配置跳过范围外成片，不下载其原片。启用范围时，成片必须有整数 `create_time`。用 `inspect` 核对 `total` 和 `skipped_by_date`（未显示表示跳过 0 条）。输入全部在范围外时停止，不提交空快照。
+- 正式库保存首次建库配置和实际覆盖区间。建库后用 [backfill](phase1-daily-sync.md#历史回补) 扩展覆盖，保留原 `finished_time_range`、数据目录和 COS 前缀。原全历史库继续使用时两端设为 `null`。配置与已冻结批次或初始范围不符会停止处理。
+
+## UDA 每日成片清单
+
+若只需导出某段创建日期，另建[手动任务](xwsem-finished-snapshot-range.spark.sql)，按 [CSV 导入说明](phase1-csv-import.md)写入同一正式库。每日任务仍导出完整快照。
+
+在 UDA 配置一个 Spark SQL 日任务，使用[成片全量导出 SQL](xwsem-finished-snapshot-df.spark.sql)。`{@date}` 取北京时间业务日 `yyyyMMdd`，等 `tblXwFinishedVideo` 和 `tblXwAlbum` 的同日 ODS 全量分区均就绪后执行。任务覆盖当天的 `cosn://zyb-toufang-1253445850/xwsem/exports/dt={@date}/`。首次和后续导出共用这个路径，保留历史日期，每天只安排一个写入任务。
+
+SQL 只按 `{@date}` 选择快照分区，不限制成片创建日期。每天输出全部有效成片的元数据，包括一键衍生产物。若源分区异常或没有有效视频，任务报错。每行附带业务日 `snapshot_dt` 和全量条数 `snapshot_rows`。在 5090 筛选前校验这两个字段，避免缺片或使用旧版限时清单。旧任务升级时先发布新版 SQL，使用新业务日的完整分区。
+
+**上线前核对授权。** SQL 无法读取 5090 的 `allowed_album_ids`。如有专辑等范围限制，先在上游限定授权数据。清单含业务 ID、原片 Key 和 ASR 原文，须确认 `xwsem/exports/` 禁止匿名读取。为 UDA 授予该前缀的覆盖写入权限，5090 只需列出该前缀并读取对象。特征库仍写入独立的 DMP 桶。
+
+5090 的 `update` 和 `backfill` 自动下载缺失的分区，也可在项目根目录使用[下载命令](../tools/download_uda.py)提前准备。清单始终使用签名 SDK，优先复用[存储配置](phase1-tencent-cloud-5090.md#第一次上机配置存储)的原片桶。确认桶为 `zyb-toufang-1253445850`、地域为 `ap-beijing`。新机器也可以只注入 `XWSEM_COS_SECRET_ID` 和 `XWSEM_COS_SECRET_KEY`，临时凭证还需 `XWSEM_COS_TOKEN`。以下以业务日 `20261223` 为例。
+
+```bash
+bash tools/run_phase1.sh setup-storage  # 已安装 COS 依赖时跳过
+dt=20261223
+.venv/bin/python -m tools.download_uda --dt "$dt"
+.venv/bin/xwsem inspect "${XWSEM_DATA_ROOT:-/data/xwsem}/exports/dt=$dt/finished.jsonl"
+```
+
+下载命令要求存在 `_SUCCESS`，按文件名顺序解压合并 `part-*.json.gz` 并逐行校验。若结果为空、分片损坏或下载期间分区变化，命令会失败。已有文件受保护，同日重新下载可用 `--output` 指定新文件。原视频仍按 `file_pid` 按需读取。
+
+单独下载只保存原始 JSONL，不推进同步进度。`update --dt 20261223` 会核对分区、原始摘要、主键和专辑，先在本机生成临时 SQLite 索引，再按处理范围冻结清单与摘要。为解压后的全量元数据及临时索引预留空间。首次使用配置范围，后续使用所有已提交区间。`--preexported` 仅用于旧版带摘要交接。
+
+## 数据库直接导出
+
 首次全量请保存 JSONL 和对应的 `.summary.json`。后续可按[每日增量更新手册](phase1-daily-sync.md)使用 `--incremental --state` 或 `--reconcile --state`。增量模式包含移除操作，允许空清单，由 `xwsem sync` 接收。以下全量命令和历史审核导出用法保持不变。
 
 在具备访问权限的内网机器上，从项目源码根目录执行。只需 Python 3.12 和导出依赖，不需要 GPU、COS 或模型。工具从本地 [SQL 文件](history-manifest.sql)读取模板，单独复制脚本或安装 wheel 无法提供全部文件。
@@ -20,7 +66,7 @@ umask 077
 mkdir -p data
 ```
 
-[configs/export.example.json](../configs/export.example.json) 的 `db` 已预填主机、端口、库名和只读账号。两个导出脚本共用这套设置。使用默认连接时只需通过凭据管理工具注入 `XWSEM_DB_PASSWORD`，也可在 Bash 或 Zsh 下执行以下命令后输入密码。
+[默认配置](../configs/export.defaults.json)不含数据库连接信息。两个导出脚本共用同一套设置。在导出机上通过环境变量或本地配置提供主机、库名和只读账号，再通过凭据管理工具注入 `XWSEM_DB_PASSWORD`，也可在 Bash 或 Zsh 下执行以下命令后输入密码。
 
 ```bash
 read -rs XWSEM_DB_PASSWORD
@@ -38,10 +84,10 @@ python tools/export_snapshot.py --check-db --kind finished
 | `db.user` | `XWSEM_DB_USER` |
 | `db.password` | `XWSEM_DB_PASSWORD` |
 
-**用文件提供密码**时，先创建 Git 忽略的本机副本，再填写 `db.password`。两个导出脚本默认优先读取 `configs/export.json`，文件不存在时读取示例配置。
+**用文件提供密码**时，先创建 Git 忽略的本机副本，再添加顶层 `db` 对象，填写上表字段。GPU 机仅需范围配置。
 
 ```bash
-cp -n configs/export.example.json configs/export.json
+cp -n configs/export.defaults.json configs/export.json
 chmod 600 configs/export.json
 # 填好本地副本中的 db.password 后执行
 python tools/export_snapshot.py --check-db --kind finished
@@ -50,7 +96,7 @@ python tools/export_review.py --check-db
 
 `--config` 指向完整替代文件，每次调用均需指定。旧配置不含 `db` 时仍可完全通过环境变量连接。导出摘要不含连接参数，发布包也不包含 `configs/export.json`。
 
-**范围由数据库可见性和专辑授权共同决定。** 程序无法从数据库登录名推断 xwmis 用户、文件夹或团队权限。只在获准读取全部目标专辑或使用受限视图时使用 `--all-albums`。账号看得到其他专辑时，使用 `--albums 12 13` 指定已获完整授权的专辑，或复制 [export.example.json](../configs/export.example.json) 到 `data/export.local.json`，将 `allowed_album_ids` 改为 `["12","13"]`，每次传入 `--config data/export.local.json`。12 和 13 仅为示例。文件夹级权限须先在数据源限制。
+**范围由数据库可见性和专辑授权共同决定。** 程序无法从数据库登录名推断 xwmis 用户、文件夹或团队权限。只在获准读取全部目标专辑或使用受限视图时使用 `--all-albums`。账号看得到其他专辑时，使用 `--albums 12 13` 指定已获完整授权的专辑，或复制 [export.defaults.json](../configs/export.defaults.json) 到 `data/export.local.json`，将 `allowed_album_ids` 改为 `["12","13"]`，每次传入 `--config data/export.local.json`。12 和 13 仅为示例。文件夹级权限须先在数据源限制。
 
 - `allowed_album_ids` 默认 null，表示没有额外的本地限制。指定列表后，自动模式只读取列表中的有效专辑，显式越界请求会报错。空列表和重复 ID 被拒绝。
 - 视频及审核命令都读取 `tblXwAlbum.id` 和 `deleted`，只选未删除的专辑。显式请求含无效专辑时终止，避免静默缺行。

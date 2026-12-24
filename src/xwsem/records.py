@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .embedding.builder import DIMS
 from .features.identity import business_key, valid_sha
+from .finished_range import FinishedRange
 
 
 def encode(obj):
@@ -79,9 +80,12 @@ def script(row, seconds):
         return ""
 
 
-def inspect(path):
+def inspect(path, *, dates=FinishedRange()):
     counts, seen = Counter(), set()
     for r in rows(path):
+        if not dates.includes(r):
+            counts["skipped_by_date"] += 1
+            continue
         identity = business_key(r)
         if identity in seen:
             raise ValueError("清单包含重复的业务版本")
@@ -94,5 +98,7 @@ def inspect(path):
         counts["missing_key"] += not r.get("file_pid")
         counts["missing_md5"] += not r.get("file_md5")
     if not counts["total"]:
+        if counts["skipped_by_date"]:
+            raise ValueError(f"{dates}，清单 {counts['skipped_by_date']} 条均在范围外")
         raise ValueError("清单为空")
-    return dict(counts)
+    return dict(counts, **dates.fields())

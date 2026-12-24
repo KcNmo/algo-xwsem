@@ -21,6 +21,11 @@ class Exists(Exception):
         return "FileAlreadyExists"
 
 
+class Missing(Exception):
+    def get_error_code(self):
+        return "NoSuchKey"
+
+
 class Bucket:
     def __init__(self):
         self.objects = {}
@@ -28,13 +33,15 @@ class Bucket:
 
     def put_object(self, Bucket, Key, Body, **options):
         if (Bucket != "zyb-toufang-dmp-1253445850" or options.get("ACL") != "private"
-                or not options.get("EnableMD5") or options.get("ForbidOverwrite") != "true"):
+                or not options.get("EnableMD5") or (options.get("ForbidOverwrite") != "true" and not Key.endswith("/library/latest.json"))):
             raise AssertionError("非预期的上传参数")
-        if Key in self.objects:
+        if Key in self.objects and options.get("ForbidOverwrite") == "true":
             raise Exists()
         self.objects[Key] = Body.read()
 
     def get_object(self, Bucket, Key):
+        if Key not in self.objects:
+            raise Missing()
         payload = self.objects[Key]
         if self.corrupt and Key.endswith(self.corrupt):
             payload = b"!" + payload[1:]
@@ -49,14 +56,15 @@ class StorageTest(unittest.TestCase):
         self.remote = Bucket()
         self.enterContext(patch.dict(os.environ, {
             "ZYB_CLUSTER_TYPE": "docker",
-            "XWSEM_STORAGE_CONFIG": str(ROOT / "configs/storage.example.json"),
+            "XWSEM_STORAGE_CONFIG": str(ROOT / "tests/fixtures/storage.json"),
+            "XWSEM_EXPORT_CONFIG": str(ROOT / "tests/fixtures/export.json"),
         }, clear=True))
         self.enterContext(redirect_stdout(io.StringIO()))
 
     def local_config(self):
         path = self.root / "storage.local.json"
         os.environ["XWSEM_STORAGE_CONFIG"] = str(path)
-        return path, snapshot.read(ROOT / "configs/storage.example.json")
+        return path, snapshot.read(ROOT / "tests/fixtures/storage.json")
 
     def test_repair_fields_and_credential_precedence(self):
         path, cfg = self.local_config()
@@ -184,7 +192,12 @@ class StorageTest(unittest.TestCase):
         def send_request(method, url, headers, **kw):
             if method == "PUT":
                 self.assertEqual(headers["x-cos-acl"], "private")
-                self.assertEqual(headers["x-cos-forbid-overwrite"], "true")
+                if url.endswith("latest.json"):
+                    self.assertEqual(headers["If-Match"], '"prior"')
+                    self.assertEqual(headers["Cache-Control"], "no-cache")
+                    self.assertNotIn("x-cos-forbid-overwrite", headers)
+                else:
+                    self.assertEqual(headers["x-cos-forbid-overwrite"], "true")
                 self.assertTrue(headers["Content-MD5"])
                 stored[url] = kw["data"].read()
             else:
@@ -194,8 +207,12 @@ class StorageTest(unittest.TestCase):
 
         with patch.object(client, "send_request", side_effect=send_request):
             result = storage.upload_checked(client, storage.settings(), path, "xwsem/probe/facts.jsonl")
+            storage.upload_checked(client, storage.settings(), path, "xwsem/library/latest.json",
+                                   advance=True, etag='"prior"')
+            with self.assertRaisesRegex(ValueError, "仅可更新"):
+                storage.upload_checked(client, storage.settings(), path, "xwsem/probe/facts.jsonl", advance=True)
         self.assertEqual(result["cos"], "verified")
-        self.assertEqual(list(stored.values()), [path.read_bytes()])
+        self.assertEqual(list(stored.values()), [path.read_bytes(), path.read_bytes()])
 
     @unittest.skipUnless(importlib.util.find_spec("httpx"), "需要 cos 依赖组")
     def test_probe_cos_and_zos_download_and_business_error(self):
@@ -257,12 +274,12 @@ class StorageTest(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "COS GET"):
                 publish_current(job.lib, "xwsem/base")
             self.assertEqual(job.state.read_bytes(), old)
-            self.assertFalse(any(k.endswith("sync.json") for k in self.remote.objects))
+            self.assertFalse(any(k.endswith("latest.json") for k in self.remote.objects))
             self.remote.corrupt = None
             result = publish_current(job.lib, "xwsem/base")
             self.assertEqual(result["archive_readback"], "cos+zos")
             self.assertTrue(any(k.endswith("facts.jsonl") for k in self.remote.objects))
-            self.assertTrue(list(self.remote.objects)[-1].endswith("sync.json"))
+            self.assertTrue(list(self.remote.objects)[-1].endswith("latest.json"))
             change = job.export()
             with patch("xwsem.storage.zos_chunks", side_effect=lambda *_: iter_stream(b"wrong")):
                 with self.assertRaisesRegex(OSError, "ZOS download"):

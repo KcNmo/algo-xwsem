@@ -1,11 +1,14 @@
 -- 离线全量清单。MySQL 只读模板，Q1 为核对示例，Q2、Q3、Q5、Q6、Q7 由导出工具读取，Q4 仅手动核验。
 -- 在同一静态导出或一致性快照内，每个授权 album_id 分别读取。若权限细到文件夹，
 -- 先在受限视图或等价条件里落实所有权限。:cutoff_s 为 UTC Unix 秒，右开。
+-- 成片创建时间另按北京时间起始日零点、结束日次日零点过滤。任一边界为 NULL 时该侧不限。
 -- 由客户端按名称绑定参数，ID 出库后按十进制字符串保存，严禁转浮点。
 -- Q1 先记快照内行号上界与预期行数。保留旧的空类型，探测真实文件后再分流。
 SELECT 'finished' AS kind, COALESCE(MAX(id),0) AS max_id, COUNT(*) AS rows_expected
 FROM tblXwFinishedVideo
 WHERE album_id=:album_id AND deleted=0 AND create_time<:cutoff_s
+  AND (:finished_start_s IS NULL OR create_time>=:finished_start_s)
+  AND (:finished_end_s IS NULL OR create_time<:finished_end_s)
   AND COALESCE(file_type,'') IN ('video','')
 UNION ALL
 SELECT 'segment', COALESCE(MAX(id),0), COUNT(*)
@@ -18,9 +21,11 @@ WHERE album_id=:album_id AND deleted=0 AND create_time<:cutoff_s
 SELECT 'finished' AS kind, id AS row_id, video_id AS asset_id, album_id, folder_id,
        version, source, source_ref_id, create_time, update_time,
        file_type, file_pid, file_md5, file_size, duration AS duration_ms,
-       audio_file_pid, audio_source_md5, audio_status, asr_status, asr_result
+       audio_source_md5, asr_status, asr_result
 FROM tblXwFinishedVideo
 WHERE album_id=:album_id AND deleted=0 AND create_time<:cutoff_s
+  AND (:finished_start_s IS NULL OR create_time>=:finished_start_s)
+  AND (:finished_end_s IS NULL OR create_time<:finished_end_s)
   AND COALESCE(file_type,'') IN ('video','')
 -- PAGE
   AND id>:after_id AND id<=:max_id
@@ -70,10 +75,12 @@ SELECT * FROM (
   SELECT 'finished' AS kind, id AS row_id, video_id AS asset_id, album_id, folder_id,
          version, source, source_ref_id, create_time, update_time, deleted,
          file_type, file_pid, file_md5, file_size, duration AS duration_ms,
-         audio_file_pid, audio_source_md5, audio_status, audio_update_time, asr_status, asr_result,
+         audio_source_md5, asr_status, asr_result,
          CASE WHEN COALESCE(audio_update_time,0)>update_time AND COALESCE(audio_update_time,0)>create_time
               THEN audio_update_time WHEN update_time>create_time THEN update_time ELSE create_time END AS change_s
   FROM tblXwFinishedVideo WHERE album_id=:album_id AND create_time<:cutoff_s
+    AND (:finished_start_s IS NULL OR create_time>=:finished_start_s)
+    AND (:finished_end_s IS NULL OR create_time<:finished_end_s)
     AND (:full_scan=1 OR create_time>=:since_s OR update_time>=:since_s OR audio_update_time>=:since_s)
 ) delta_rows
 WHERE (:full_scan=1 OR (change_s>=:since_s AND change_s<:cutoff_s))

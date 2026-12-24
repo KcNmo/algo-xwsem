@@ -11,7 +11,8 @@ from tests import test_export, test_features
 from tools import daily_sync
 from xwsem import cli, snapshot
 from xwsem.evaluation.report import evaluate
-from xwsem.features.index import Library, STATE
+from xwsem.features.index import Library
+from xwsem.layout import state_path
 from xwsem.features.reader import FeatureReader, lines
 from xwsem.features.sync import compact, initialize, sync
 
@@ -34,7 +35,7 @@ class DailyTest(unittest.TestCase):
         """)
         self.root = self.job.root
         self.lib = self.root / "library"
-        self.state = self.lib / STATE
+        self.state = state_path(self.lib)
         self.full = self.root / "full.jsonl"
 
     def init(self, kind="finished", **kwargs):
@@ -223,26 +224,32 @@ class DailyTest(unittest.TestCase):
 
     def test_cos_commit_order(self):
         objects = {}
+        class Missing(Exception):
+            def get_error_code(self):
+                return "NoSuchKey"
+
         class Remote:
             def put_object(self, Key, Body, **kw):
                 objects[Key] = Body.read()
 
             def get_object(self, Key, **kw):
+                if Key not in objects:
+                    raise Missing()
                 return {"Body": SimpleNamespace(get_raw_stream=lambda: io.BytesIO(objects[Key]))}
 
         remote = Remote()
         with patch("xwsem.snapshot.cos_client", return_value=remote), \
                 patch.dict("os.environ", XWSEM_OUTPUT_BUCKET="fake", XWSEM_READBACK="cos"):
             self.init(publish_prefix="test")
-            self.assertTrue(list(objects)[-1].endswith("sync.json"))
-            objects.clear()
+            self.assertTrue(list(objects)[-1].endswith("latest.json"))
+            prior = set(objects)
             out = self.export()
             with patch.object(remote, "put_object", side_effect=OSError), self.assertRaises(OSError):
                 self.apply(out, publish_prefix="test")
             self.assertEqual(snapshot.read(self.state)["last_success_s"], 100)
             state = self.apply(out, publish_prefix="test")
-            self.assertEqual(len(objects), 3)
-            self.assertEqual(json.loads(list(objects.values())[-1])["index_id"], state["index_id"])
+            self.assertEqual(len(set(objects) - prior), 4)
+            self.assertEqual(json.loads(objects["test/library/latest.json"])["index_id"], state["index_id"])
 
     def test_cli_metadata_only(self):
         self.init()
@@ -343,6 +350,7 @@ class DailyTest(unittest.TestCase):
             for step in (6, 7):
                 sql = test_export.exporter.sql_step(step)
                 bound = cur.mogrify(sql, dict(album_id=7, cutoff_s=100, since_s=0, full_scan=0,
-                                              after_s=-1, after_id=0, page_size=2))
+                                              after_s=-1, after_id=0, page_size=2, finished_start_s=None,
+                                              finished_end_s=100))
                 self.assertNotIn("%(", bound)
                 self.assertEqual(len(self.db.execute(bound).fetchall()), 2)

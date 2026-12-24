@@ -9,14 +9,20 @@ import uuid
 import numpy as np
 
 from xwsem import media, snapshot, storage
+from xwsem.finished_range import FinishedRange
 from xwsem.records import DIMS, encode, rows
 from xwsem.resources import ROOT
+from xwsem.layout import data_root
 
 
-def check_source(query_id="", local_media=None, manifest=Path("data/history.jsonl")):
+def check_source(query_id="", local_media=None, manifest=None):
+    dates = FinishedRange.configured()
+    if manifest is None:
+        from tools.phase1_artifacts import initial
+        manifest = initial()
     if not manifest.is_file():
-        raise ValueError("请先导出或上传 data/history.jsonl")
-    row = next((r for r in rows(manifest) if r["kind"] == "finished" and r.get("file_pid")
+        raise ValueError("请先导出或上传素材清单")
+    row = next((r for r in rows(manifest) if r["kind"] == "finished" and dates.includes(r) and r.get("file_pid")
                 and (not query_id or r["asset_id"] == query_id)), None)
     if row is None:
         raise ValueError("清单里没有匹配的成片或缺少 file_pid")
@@ -55,7 +61,8 @@ def credential_status(output):
     return "ready" if storage.credentials(cfg, output=output) else "missing"
 
 
-def run(root=Path("work/storage-check")):
+def run(root=None):
+    root = root or data_root() / "tmp/storage-check"
     cfg = storage.settings()
     dest = cfg["output"]
     nonce = uuid.uuid4().hex

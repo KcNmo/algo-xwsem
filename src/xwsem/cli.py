@@ -7,8 +7,17 @@ from . import media, pipeline, snapshot
 from .features.planner import Job, MODES
 from .features.spec import configure
 from .features.version import feature_version
+from .finished_range import FinishedRange
 from .records import encode, inspect, sha
 from .resources import ROOT
+
+
+def input_dates(path):
+    # 正式库的当前索引已经包含全部已覆盖区间，专项任务也要读取回补结果。
+    from .features.index import is_library
+    if path.is_dir() and is_library(path):
+        return FinishedRange()
+    return FinishedRange.configured()
 
 
 def main():
@@ -33,15 +42,19 @@ def main():
     p.add_argument("--block-size", type=int, default=1024)
     p.add_argument("--write-pairs", action="store_true", help="输出全部合格素材对，仅推荐小样标定")
     for cmd, help_text in (("init-library", "接入一次全量快照"), ("sync", "提交每日增量或全量元数据对账"),
+                           ("migrate-library", "从已有库迁移有效特征"),
+                           ("publish-library", "补发本地库至 COS"), ("restore-state", "校验当前发布并恢复本地进度"),
                            ("compact", "按当前有效索引整理基础快照"), ("verify-library", "校验素材库")):
         p = commands.add_parser(cmd, help=help_text)
         p.add_argument("--library", type=Path, required=True)
-        if cmd != "verify-library":
-            p.add_argument("--publish-prefix", help="提交前备份素材库至 COS 输出桶")
+        if cmd not in ("verify-library", "restore-state"):
+            p.add_argument("--publish-prefix", required=cmd == "publish-library", help="提交前备份素材库至 COS 输出桶")
         if cmd == "init-library":
             p.add_argument("--work", type=Path, required=True)
             p.add_argument("--summary", type=Path, required=True, help="对应全量导出摘要")
-        if cmd == "compact":
+        if cmd == "migrate-library":
+            p.add_argument("--source", type=Path, required=True)
+        if cmd in ("compact", "migrate-library"):
             p.add_argument("--part-rows", type=int, default=1024)
         if cmd == "sync":
             p.add_argument("--input", type=Path, required=True)
@@ -51,6 +64,7 @@ def main():
             p.add_argument("--cache", type=Path)
             p.add_argument("--stage-prefix")
             p.add_argument("--recheck-media", action="store_true", help="重新下载核验本次清单中的有效视频")
+            p.add_argument("--no-report", action="store_true", help="只计算特征和发布，不生成日报")
             p.add_argument("--compare-daily", action="store_true", help="另出当批内部重复报告")
     for cmd in ("doctor", "plan", "run", "verify", "publish"):
         p = commands.add_parser(cmd)
@@ -79,13 +93,23 @@ def main():
             p.add_argument("--prefix", required=True)
     args = parser.parse_args()
     if args.cmd == "inspect":
-        result = inspect(args.input)
+        result = inspect(args.input, dates=FinishedRange.configured())
     elif args.cmd == "init-library":
         from .features.sync import initialize
-        result = initialize(args.library, args.work, args.summary, publish_prefix=args.publish_prefix)
+        result = initialize(args.library, args.work, args.summary, publish_prefix=args.publish_prefix,
+                            expected_dates=FinishedRange.configured())
     elif args.cmd == "verify-library":
         from .features.index import Library
         result = Library(args.library).verify()
+    elif args.cmd == "migrate-library":
+        from .features.sync import migrate_library
+        result = migrate_library(args.source, args.library, part_rows=args.part_rows, publish_prefix=args.publish_prefix)
+    elif args.cmd == "restore-state":
+        from .features.sync import restore_state
+        result = restore_state(args.library)
+    elif args.cmd == "publish-library":
+        from .features.sync import publish_current
+        result = publish_current(args.library, args.publish_prefix)
     elif args.cmd == "compact":
         from .features.sync import compact
         result = compact(args.library, part_rows=args.part_rows, publish_prefix=args.publish_prefix)
@@ -95,7 +119,9 @@ def main():
         source = media.Media(args.local_media, cfg["max_file_bytes"]) if args.local_media else None
         result = sync(args.library, args.input, cfg, summary_path=args.summary, cache=args.cache,
                       source=source, compare_daily=args.compare_daily, recheck=args.recheck_media,
-                      stage_prefix=args.stage_prefix, publish_prefix=args.publish_prefix)
+                      evaluate_changes=not args.no_report,
+                      stage_prefix=args.stage_prefix, publish_prefix=args.publish_prefix,
+                      expected_dates=FinishedRange.configured())
     elif args.cmd == "business":
         from .evaluation.business.report import regenerate
         result = regenerate(args.report, args.output, args.business_config)
@@ -129,7 +155,8 @@ def main():
                     parser.error("素材 ID 文件为空")
                 args.asset_id.extend(assets)
             job = Job(args.input, desc, existing=args.existing, mode=args.mode,
-                      albums=args.album_id, assets=args.asset_id, selected_only=args.selected_only)
+                      albums=args.album_id, assets=args.asset_id, selected_only=args.selected_only,
+                      dates=input_dates(args.input))
             result = job.write(args.output)
         elif args.cmd == "doctor":
             import torch
@@ -147,5 +174,6 @@ def main():
         else:
             source = media.Media(args.local_media, cfg["max_file_bytes"]) if args.local_media else None
             result = pipeline.run(args.input, args.work, cfg, source, args.cache, stage_prefix=args.stage_prefix,
-                                  feature=settings["task"], plan=args.plan, existing=args.existing)
+                                  feature=settings["task"], plan=args.plan, existing=args.existing,
+                                  dates=input_dates(args.input))
     print(encode(result), flush=True)

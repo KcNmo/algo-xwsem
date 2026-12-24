@@ -35,7 +35,8 @@ class LocalCursor:
 
 class ExportTest(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.object(exporter, "CONFIG", exporter.ROOT / "configs/export.example.json"))
+        self.enterContext(patch.object(exporter, "CONFIG", exporter.ROOT / "tests/fixtures/export.json"))
+        self.enterContext(patch.dict(os.environ, XWSEM_EXPORT_CONFIG=str(exporter.CONFIG)))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name)
@@ -251,7 +252,8 @@ class ExportTest(unittest.TestCase):
         with pymysql.connect(defer_connect=True).cursor() as cursor:
             for kind in ("finished", "segment", "review"):
                 for query in exporter.statements(kind):
-                    sql = cursor.mogrify(query, dict(album_id=7, cutoff_s=100, after_id=0, max_id=99, page_size=10))
+                    sql = cursor.mogrify(query, dict(album_id=7, cutoff_s=100, after_id=0, max_id=99, page_size=10,
+                                                     finished_start_s=50, finished_end_s=None))
                     self.assertNotIn("%(", sql)
                     self.assertNotIn(":album_id", sql)
                     self.db.execute(sql).fetchall()

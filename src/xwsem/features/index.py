@@ -3,14 +3,23 @@ from functools import cached_property
 from itertools import groupby
 from pathlib import Path
 import re
+import shutil
+import tempfile
 
 from .. import snapshot
+from ..finished_range import FinishedRange, coverage, csv_progress, in_library_scope
+from ..layout import state_path
 from ..records import digest, encode, sha
 from .identity import business_key, valid_sha
 from .reader import Store, lines
 from .version import feature_version
 
-STATE = Path("state/sync.json")
+
+def is_library(root):
+    return (Path(root) / "latest.json").is_file() or (state_path(root).is_file() and (
+        (Path(root) / "catalog").is_dir() or (Path(root) / "index").is_dir()))
+
+
 SOURCE = re.compile(r"(?:full|daily)/[0-9a-f]{64}/snapshot")
 
 
@@ -19,7 +28,7 @@ def active_key(row):
 
 
 def metadata(entry):
-    return {k: v for k, v in entry.items() if k not in {"_part", "_seconds", "_audio"}}
+    return {k: v for k, v in entry.items() if k not in {"_part", "part_id", "_seconds", "_audio"}}
 
 
 def base_spec(m):
@@ -30,15 +39,59 @@ def base_spec(m):
                 **{k: m[k] for k in ("feature_spec", "dims", "understanding_version", "embedding_version")})
 
 
-def entries(root, store):
-    """将已验收分片转为活动索引行，保留判断 ASR 输入所需的时长与音轨信息。"""
+def feature_path(version, part_id):
+    if not valid_sha(version) or not valid_sha(part_id):
+        raise ValueError("无效特征版本或分片标识")
+    return f"features/base/{version}/{part_id}"
+
+
+def install_parts(root, store, sources):
+    """只接入已通过快照校验的文件。目录名绑定版本和内容，独立于作业的局部分片号。"""
+    locations = {}
+    for folder, stamp in store.part_hashes.items():
+        manifest = snapshot.read(folder / "manifest.json")
+        if sha(folder / "manifest.json") != stamp or manifest["failed"]:
+            raise ValueError("分片清单已改变或未完成")
+        part_id = digest([store.version, stamp])
+        name = feature_path(store.version, part_id)
+        target = root / name
+        manifest.update(part_id=part_id, feature_version=store.version, feature_group="base")
+        del manifest["checksums"]["failures.jsonl"]
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+                stage = Path(tmp)
+                for file in manifest["checksums"]:
+                    shutil.copyfile(folder / file, stage / file)
+                snapshot.save(stage / "manifest.json", manifest)
+                snapshot.check_part(stage, manifest["version"], part_id, published=True)
+                stage.rename(target)
+        else:
+            if snapshot.read(target / "manifest.json") != manifest:
+                raise ValueError("已有特征分片清单冲突")
+            snapshot.check_part(target, manifest["version"], published=True)
+        locations[folder] = name
+        sources[name] = sha(target / "manifest.json")
+    return locations
+
+
+def entries(root, store, sources):
+    locations = install_parts(root, store, sources)
     for key, (folder, _) in store.index.items():
         row = store.row(key)
         facts = store.facts(key)
         if not valid_sha(row["content_id"]) or row.get("deleted") or row.get("revoked"):
             raise ValueError("基线包含不可用的业务行")
-        yield dict(row, _part=folder.relative_to(root).as_posix(), _seconds=facts["duration_s"],
+        yield dict(row, _part=locations[folder], _seconds=facts["duration_s"],
                    _audio=facts["asr_origin"] != "no_track")
+    store.check_unchanged()
+
+
+def catalog_row(row):
+    item = dict(row)
+    item["part_id"] = item.pop("_part").rsplit("/", 1)[1]
+    item.setdefault("scope_id", "")
+    return item
 
 
 def write_index(folder, desc, active, sources, state, stats):
@@ -48,9 +101,9 @@ def write_index(folder, desc, active, sources, state, stats):
     path = folder / "current.jsonl"
     with path.open("w", encoding="utf-8") as dst:
         for row in ordered:
-            used.add(row["_part"].rsplit("/", 1)[0])
-            dst.write(encode(row) + "\n")
-    manifest = dict(desc, format_version=2, index_format=1, input_rows=len(active),
+            used.add(row["_part"])
+            dst.write(encode(catalog_row(row)) + "\n")
+    manifest = dict(desc, format_version=2, index_format=2, input_rows=len(active),
                     index_sha=sha(path), progress=state, stats=stats,
                     sources={k: sources[k] for k in sorted(used)})
     snapshot.save(folder / "manifest.json", manifest)
@@ -64,19 +117,53 @@ class Library(Store):
 
     def __init__(self, root, *, state=None):
         self.root = Path(root)
-        self.state = state if state is not None else snapshot.read(self.root / STATE)
+        committed = state is None
+        if committed:
+            path = state_path(self.root)
+            if path.is_file():
+                state = snapshot.read(path)
+            else:
+                from .release import read_release
+                pointer = snapshot.read(self.root / "latest.json")
+                state = dict(read_release(self.root, pointer)["progress"], **pointer)
+        self.state = state
         self.snapshot_id = self.checksum = self.state["index_id"]
         if not valid_sha(self.snapshot_id):
             raise ValueError("素材库索引摘要无效")
-        self.path = self.root / "index" / self.snapshot_id / "manifest.json"
+        self.legacy = "release_id" not in state and not (self.root / "catalog" / self.snapshot_id).exists()
+        self.path = self.root / ("index" if self.legacy else "catalog") / self.snapshot_id / "manifest.json"
         self.manifest = m = snapshot.read(self.path)
         self.version = feature_version(m)
         snapshot.check_layout(m)
-        if (m["index_format"] != 1 or any(self.state.get(k) != v for k, v in m["progress"].items())
+        FinishedRange.from_config(m["progress"]).require_same(self.state)
+        for field in ("uda", "csv", "mysql", "finished_coverage"):
+            if self.state.get(field) != m["progress"].get(field):
+                raise ValueError("素材库覆盖进度校验失败")
+        ranges = coverage(self.state)
+        imports = csv_progress(self.state)
+        if (m["index_format"] != (1 if self.legacy else 2) or any(self.state.get(k) != v for k, v in m["progress"].items())
                 or sha(self.path) != self.snapshot_id or sha(self.path.parent / "current.jsonl") != m["index_sha"]):
             raise ValueError("素材库索引校验失败")
+        if committed and not self.legacy:
+            from .release import pointer, read_release
+            if snapshot.read(self.root / "latest.json") != pointer(state):
+                raise ValueError("本地指针与同步状态不一致，请核验后使用 restore-state")
+            release = read_release(self.root, state)
+            if release["progress"] != m["progress"]:
+                raise ValueError("发布进度与素材库不一致")
         self.part_hashes, self._checked = {}, set()
         for relative, expected in m["sources"].items():
+            if not self.legacy:
+                name = feature_path(self.version, relative.rsplit("/", 1)[-1])
+                if name != relative:
+                    raise ValueError("无效特征分片路径")
+                folder = self.root / name
+                part = snapshot.read(folder / "manifest.json")
+                if (sha(folder / "manifest.json") != expected or part["feature_version"] != self.version
+                        or part["part_id"] != folder.name or part["feature_group"] != "base"):
+                    raise ValueError("特征分片清单校验失败")
+                self.part_hashes[name] = (folder, expected, part["version"])
+                continue
             if not SOURCE.fullmatch(relative):
                 raise ValueError("无效分片路径")
             source = self.root / relative
@@ -91,9 +178,15 @@ class Library(Store):
         self.failed, self.index = set(), {}
         seen = set()
         albums = set(self.state["albums"])
+        paths = {folder.name: name for name, (folder, _, _) in self.part_hashes.items()}
         for row in lines(self.path.parent / "current.jsonl"):
+            if not self.legacy:
+                row["_part"] = paths.get(row.pop("part_id"))
+                if row.get("scope_id") == "":
+                    row.pop("scope_id")
             key = business_key(row)
             if (row["_part"] not in self.part_hashes or key[:-1] in seen
+                    or not in_library_scope(row, ranges, imports)
                     or row.get("revoked") or row.get("deleted") or row["album_id"] not in albums):
                 raise ValueError("当前索引包含越界或重复记录")
             seen.add(key[:-1])
@@ -121,7 +214,8 @@ class Library(Store):
     def _check_part(self, name):
         folder, checksum, version = self.part_hashes[name]
         if name not in self._checked:
-            if sha(folder / "manifest.json") != checksum or snapshot.check_part(folder, version)["failed"]:
+            if sha(folder / "manifest.json") != checksum or snapshot.check_part(
+                    folder, version, published=not self.legacy)["failed"]:
                 raise ValueError("历史分片校验失败")
             self._checked.add(name)
         return folder
@@ -137,12 +231,15 @@ class Library(Store):
                 raise ValueError("历史分片清单发生变化")
 
     def verify(self):
+        if not self.legacy:
+            from .release import verify_release
+            verify_release(self.root, self.state)
         for name in self.part_hashes:
             self._check_part(name)
         for key in self.index:
             self.facts(key)
         self.check_unchanged()
-        return dict(rows=len(self.index), sources=len(self.manifest["sources"]),
+        return dict(rows=len(self.index), sources=len({v[2] for v in self.part_hashes.values()}), parts=len(self.part_hashes),
                     index_id=self.snapshot_id, last_success_s=self.state["last_success_s"])
 
     def parts(self):

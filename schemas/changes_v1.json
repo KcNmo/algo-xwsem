@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "生效的变更 v1",
+  "type": "object",
+  "properties": {
+    "op": {
+      "enum": [
+        "upsert",
+        "remove"
+      ]
+    },
+    "change": {
+      "enum": [
+        "added",
+        "metadata",
+        "updated",
+        "relocated",
+        "removed"
+      ]
+    },
+    "scope_id": {
+      "type": [
+        "string",
+        "integer"
+      ]
+    },
+    "kind": {
+      "enum": [
+        "finished",
+        "segment"
+      ]
+    },
+    "album_id": {
+      "type": "string"
+    },
+    "asset_id": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "op",
+    "change",
+    "scope_id",
+    "kind",
+    "album_id",
+    "asset_id",
+    "version"
+  ],
+  "if": {
+    "properties": {
+      "op": {
+        "const": "upsert"
+      }
+    }
+  },
+  "then": {
+    "$ref": "catalog_v1.json",
+    "properties": {
+      "change": {
+        "enum": [
+          "added",
+          "metadata",
+          "updated",
+          "relocated"
+        ]
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "change": {
+        "const": "removed"
+      }
+    },
+    "maxProperties": 7
+  }
+}

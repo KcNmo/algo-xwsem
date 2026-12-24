@@ -7,6 +7,7 @@ from jsonschema import Draft202012Validator
 
 from ..embedding.builder import DIMS, build
 from ..resources import ROOT
+from ..layout import data_root
 
 NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
 ENGINES = {"base": ("vl", "emb", "asr"), "vl": ("vl",),
@@ -82,7 +83,9 @@ def configure(cfg, feature="base"):
             or ("vl" in roles and cfg["generation_limit"] <= 0)
             or min(frames.values()) < 2 or cfg["long_edge"] < 32):
         raise ValueError("无效的任务参数")
-    return dict(cfg, task=task, gpus=devices, frame_limit=frames, dims=dimensions(task))
+    models = {k: str(data_root() / v) if Path(v).parts[:1] == ("weights",) else v
+              for k, v in cfg["models"].items()}
+    return dict(cfg, task=task, gpus=devices, frame_limit=frames, dims=dimensions(task), models=models)
 
 
 def validate_output(task, fields):

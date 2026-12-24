@@ -2,9 +2,12 @@
 
 一期离线完成视频理解、向量化与重复度评测。输入来自 xwmis 授权清单和 COS 原片。八卡推理输出五组 18 个字段、ASR 原文和 10 路 FP16 向量。CPU 扫描指定历史快照，分别统计命中的业务 ID 与不同文件。无需 xwmis 下发请求、Redis、向量数据库或常驻 API。
 
-- [腾讯云 8 × RTX 5090 一键执行、分阶段运行与续跑](docs/phase1-tencent-cloud-5090.md) · [Bash 入口](tools/run_phase1.sh)
+- [统一目录、COS 消费协议、旧库迁移与换机恢复](docs/library.md)
+- [腾讯云 8 × RTX 5090 执行手册](docs/phase1-tencent-cloud-5090.md) · [按数据来源选脚本](tools/5090/README.md) · [通用入口](tools/run_phase1.sh)
 - [COS 原片、DMP 私有桶与 ZOS 边车配置](configs/storage.example.json) · [上传及回读验收](tools/storage_check.py)
-- [数据准备与全量导出](docs/phase1-export.md) · [导出配置](configs/export.example.json)
+- [UDA 成片每日全量导出 SQL](docs/xwsem-finished-snapshot-df.spark.sql) · [5090 通过 COS SDK 下载清单](docs/phase1-export.md#uda-每日成片清单)
+- [UDA 手动指定日期导出 CSV](docs/xwsem-finished-snapshot-range.spark.sql) · [非 DMP 源桶和本地 CSV 导入](docs/phase1-csv-import.md)
+- [数据准备与全量导出](docs/phase1-export.md) · [默认导出配置](configs/export.defaults.json)
 - [八卡回填、COS 暂存与断点恢复](docs/phase1-backfill.md)
 - [每日增量更新、定时调度和全量对账](docs/phase1-daily-sync.md)
 - [特征组、独立版本与按需回填](docs/phase1-features.md) · [基础任务声明](configs/features/base.json)
@@ -13,38 +16,41 @@
 - [内容理解示例](docs/examples/understanding_v1.json) · [JSON Schema](schemas/understanding_v1.json) · [提示词](prompts/understanding_v1.txt)
 - [推理配置](configs/inference.json) · [向量构造配置](configs/embedding.json) · [评分配置](configs/similarity.json) · [三期规划](docs/offline-video-evaluation.md)
 
-## 首次克隆
+## 5090 工作目录与运行入口
 
-在已配置 GitHub SSH 访问权限的服务器上执行。
+项目工作目录为 `/data/rd/dingqingguo01/algo-xwsem`。运行数据默认存放在 `/data/xwsem`，通过 `XWSEM_DATA_ROOT` 可指定其他绝对路径。已有 `work/base` 时先按[迁移说明](docs/library.md)接入旧特征，避免重新建库。
 
 ```bash
-cd /data
-git clone git@github.com:KcNmo/algo-xwsem.git
-cd algo-xwsem
+cd /data/rd/dingqingguo01/algo-xwsem
+export XWSEM_DATA_ROOT=/data/xwsem
+bash tools/run_phase1.sh status
 ```
 
-仓库只包含不带凭证的示例配置。可直接使用环境变量，或从 `configs/*.example.json` 复制出 `configs/export.json` 和 `configs/storage.json`，按需填写本机配置。程序优先读取本机文件，Git 忽略这两个文件以及 `data/`、`work/`、`weights/`。请勿把凭证写入示例文件。
+[UDA 每日分区](tools/5090/uda.sh)、[MySQL](tools/5090/mysql.sh) 和 [CSV 清单](tools/5090/csv.sh) 均可独立首次建库，支持 `--help` 和 `status`。三种入口共用同一份正式特征库和缓存。CSV 仅处理清单内的授权成片，可随时追加，不推进每日同步进度。见 [CSV 首次建库与追加导入](docs/phase1-csv-import.md)。
 
-## 腾讯云存储验收
-
-在服务器项目根目录执行，存储检查无需启动模型或构建镜像。
+以下以 UDA 为例。在 UDA 配置[每日全量 SQL](docs/xwsem-finished-snapshot-df.spark.sql)，等 ODS 分区完成后运行。5090 按[执行手册](docs/phase1-tencent-cloud-5090.md)配置 COS、DMP 和授权专辑。默认从北京时间昨天的完整分区读取，首次和后续更新共用一个库，5090 无需连接数据库。
 
 ```bash
 bash tools/run_phase1.sh setup-storage
-
-# DMP 写入、COS 和 ZOS 回读，只使用合成文件
 bash tools/run_phase1.sh storage-check
 
-# 已有 data/history.jsonl 后，选择一种方式检查原片下载
-bash tools/run_phase1.sh source-check
-bash tools/run_phase1.sh source-check --public-media
+# 首次建库，之后自动增量。默认发布至 DMP，不自动生成报告
+./tools/5090/uda.sh update
+
+# 可选，预估后向前补 30 天。每次成功执行 --days 都会继续向前推进
+./tools/5090/uda.sh backfill --days 30 --dry-run
+./tools/5090/uda.sh backfill --days 30
+bash tools/run_phase1.sh status
+
+# 可选，手动任务写完 _SUCCESS 后预估该目录。替换成实际的日期范围和业务日
+./tools/5090/csv.sh --cos-prefix xwsem/manual/2026-12-09_2026-12-23/dt=20261223/ --dry-run
+
+# 可选，完整对账或按指定成片进行评测
+./tools/5090/uda.sh update --reconcile
+bash tools/run_phase1.sh report --query-id 956012340000000001
 ```
 
-原片默认走签名 SDK。显式加 `--public-media` 可测试公开读取，成功后在推理、续跑和同步时沿用该选项。已有 ASR 随清单导出。DMP 私有归档仍需授权。凭证可通过环境变量或 `XWSEM_STORAGE_CONFIG` 指向的本地 JSON 配置，仓库模板不存密钥。
-
-ZOS 按 DMP 桶的 `addr`、集群边车、非集群 `localProxy` 的顺序选路。脚本默认设置 `ZYB_CLUSTER_TYPE=docker`。双通道存储验收核对字节数及 SHA-256，结果见 `work/storage-check/<随机ID>/result.json`。单独验证 COS 可加 `--cos-only`。凭证、原片来源限制及常见错误见[执行手册](docs/phase1-tencent-cloud-5090.md)。
-
-首次建库或每日更新需要归档时分别运行 `bash tools/run_phase1.sh all --publish` 或 `bash tools/run_phase1.sh daily --publish`。已建库可运行 `bash tools/run_phase1.sh publish`。正式归档逐个文件回读通过后再提交本地状态。
+`update`、`backfill` 和 `import` 默认发布到同一个 `xwsem/library/latest.json`，加 `--local-only` 仅本机提交，后续用 `publish` 补发。`all`、`daily` 和 `sync` 保持显式 `--publish`。详见[指定日期、按月回补和故障恢复](docs/phase1-daily-sync.md#历史回补)。
 
 ## 查看业务报告
 
@@ -77,55 +83,13 @@ cat work/demo/report/summary.csv
 
 [模拟汇总 CSV](docs/examples/phase1-simulated/summary.csv) · [模拟明细 JSONL](docs/examples/phase1-simulated/details.jsonl)
 
-## 真实任务
+## 导出范围和结果
 
-内网导出机安装 `uv pip install -e '.[export]'`。[导出配置](configs/export.example.json) 已预填地址、端口、库名和只读账号，密码优先读 `XWSEM_DB_PASSWORD`，未设置或为空时读 `db.password`。请勿提交真实密码。按[数据准备手册](docs/phase1-export.md)确认专辑授权范围后再使用以下全量命令。
+UDA 每天导出全部有效成片元数据。5090 的 UDA、MySQL 初始扫描与手动 UDA SQL 默认处理**北京时间 2026-12-09 至 2026-12-23 创建的成片**，包含首尾两天，日期固定。初始日期由 `configs/export.json` 的 `finished_time_range` 指定。CSV 可单独导入范围外的成片。日常更新、评测和专项任务读取同一正式库。详见[成片创建日期](docs/phase1-export.md#成片创建日期)。
 
-```bash
-python tools/export_snapshot.py --check-db --kind finished
-python tools/export_snapshot.py --all-albums --kind finished --dry-run --summary data/estimate.json
-python tools/export_snapshot.py --all-albums --kind finished --output data/history.jsonl
-```
+一键流程只处理授权专辑的有效成片。导出使用统一的 `exports/dt=YYYYMMDD/`，原片按 COS Key 读取，可用的 ASR 随清单复用。视频物料、媒体审核明细和拒审统计按[数据准备手册](docs/phase1-export.md)单独执行。媒体审核不参与基础特征推理。
 
-改为 `--kind all` 可同时导出视频物料。历史媒体审核记录由 `tools/export_review.py` 单独导出，只做历史数据准备和统计，不参与重复度打分。GPU 机只需素材清单和原片访问权限。
-
-按[八卡手册](docs/phase1-backfill.md)准备环境、模型和授权清单。历史与待评批次分别生成快照，后续调权仅需重复最后一条命令。
-
-```bash
-xwsem inspect data/history.jsonl
-xwsem doctor
-export ZYB_CLUSTER_TYPE=docker
-xwsem run --input data/history.jsonl --work work/full --cache work/cache --stage-prefix semantic/staging
-xwsem verify --work work/full
-xwsem run --input data/queries.jsonl --work work/queries --cache work/cache
-xwsem evaluate --history work/full --queries work/queries --output work/reports/trial-01
-```
-
-启用 `--stage-prefix` 会上传完整分片。正式发布需另调 `xwsem publish`。报告保存在本地。默认权重、线性标定和阈值均为试验初值。旧七字段、九向量快照不能混用，需以新目录重新生成。
-
-## 每日增量更新
-
-首次全量完成后，把原始导出摘要和已完成的基础快照一起接入有效库。只需建库一次。
-
-```bash
-xwsem init-library --work work/full --summary data/history.summary.json --library work/base
-xwsem verify-library --library work/base
-```
-
-内网导出机读取上次成功回传的 `state/sync.json`。文件名每天使用新值。将 JSONL 及同名 `.summary.json` 送至 GPU 机后执行 `sync`，成功后再回传新的状态文件。
-
-```bash
-# 内网导出机
-python tools/export_snapshot.py --all-albums --kind finished --incremental \
-  --state data/state/sync.json --output data/daily/20261224.jsonl
-
-# GPU 机
-xwsem sync --input data/daily/20261224.jsonl --library work/base --cache work/cache --compare-daily
-```
-
-正常情况下仅新增、替换或输入不确定的原片需要下载。每日自动评测新增及有效特征变化的成片，排除已删除和已替换的旧版本。历史向量仍在 CPU 上按块扫描。定时入口、每周对账、按月整理和 COS 备份见[每日同步手册](docs/phase1-daily-sync.md)。
-
-后续补充专项时可将 `work/base` 直接作为 `plan` 或 `run` 的输入。专项版本与快照独立，详见[回填手册](docs/phase1-features.md)。
+正式库位于 `/data/xwsem/library`，可直接传给 `evaluate`、`FeatureReader` 以及后续专项的 `plan` 和 `run`。当前评分阈值需要通过业务样本校准。详见[特征组与专项回填](docs/phase1-features.md)。
 
 ## 测试
 

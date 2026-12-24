@@ -94,14 +94,22 @@ def check_features(batch, seen, meta, facts):
             raise ValueError("特征与业务域或输入不匹配")
 
 
-def check_part(folder, version, part_id=None, dims=DIMS, *, batch=None, seen=None):
+def check_part(folder, version, part_id=None, dims=DIMS, *, batch=None, seen=None, published=False):
     m = read(folder / "manifest.json")
+    expected_files = set(files(dims))
+    if published:
+        expected_files.remove("failures.jsonl")
     if (m["version"] != version or m.get("part_id") != (part_id or folder.name)
-            or set(m["checksums"]) != set(files(dims))
-            or any(sha(folder / k) != m["checksums"][k] for k in files(dims))):
+            or set(m["checksums"]) != expected_files
+            or any(sha(folder / k) != m["checksums"][k] for k in expected_files)):
         raise ValueError(f"{folder.name} 文件校验失败")
-    meta, facts, failed = [[json.loads(s) for s in (folder / k).read_text(encoding="utf-8").splitlines()]
-                           for k in JSON_FILES]
+    def read_rows(name):
+        with (folder / name).open(encoding="utf-8") as src:
+            return [json.loads(line) for line in src]
+
+    meta = read_rows("metadata.jsonl")
+    facts = read_rows("facts.jsonl")
+    failed = [] if published else read_rows("failures.jsonl")
     if (len(meta), len(facts), len(failed)) != (m["rows"], m["vectors"], m["failed"]):
         raise ValueError("行数不符")
     masks = {}

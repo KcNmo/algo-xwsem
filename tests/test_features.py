@@ -2,6 +2,7 @@
 from contextlib import nullcontext, redirect_stdout
 from copy import deepcopy
 import io
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -286,6 +287,7 @@ class FeatureTest(unittest.TestCase):
         self.assertEqual(len(Store(first).index), 1000)
 
     def test_cli_filters_and_version_pin(self):
+        self.enterContext(patch.dict(os.environ, XWSEM_EXPORT_CONFIG=str(ROOT / "tests/fixtures/export.json")))
         task = self.root / "spec.json"
         cfg = self.root / "cfg.json"
         snapshot.save(task, VIDEO)

@@ -97,7 +97,8 @@ def settings():
         raise ValueError("cos.origins 应为来源数组")
     source["origin"] = f"https://{source['bucket']}.cos.{source['region']}.myqcloud.com"
     source["origins"] = [source["origin"], *(origin(value) for value in origins)]
-    output["prefix"] = os.getenv("XWSEM_OUTPUT_PREFIX") or output.get("prefix")
+    prefix = output.get("prefix", "xwsem")
+    output["prefix"] = os.getenv("XWSEM_OUTPUT_PREFIX") or ("xwsem" if prefix == "xwsem/phase1" else prefix)
     output["readback"] = os.getenv("XWSEM_READBACK") or output.get("readback")
     if output["readback"] not in ("cos", "cos+zos"):
         raise ValueError("readback 仅支持 cos 或 cos+zos")

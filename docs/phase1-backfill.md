@@ -1,5 +1,7 @@
 # 一期工程设计与八卡操作手册
 
+> 5090 项目工作目录为 `/data/rd/dingqingguo01/algo-xwsem`，运行数据默认写入 `/data/xwsem`。生产批次请使用[统一入口](phase1-tencent-cloud-5090.md)及[正式库目录](library.md)。下文 `data/` 和 `work/` 是手动指定的独立作业示例，不能直接作为一键流程的分区批次。
+
 本手册针对默认 `base` 任务。首次全量完成后请保留对应的 `.summary.json`，用于[建立有效库及每日更新](phase1-daily-sync.md)。增量选片、专项运行和版本隔离见[按需回填手册](phase1-features.md)。
 
 ## 1. 完成标准与边界
@@ -20,7 +22,7 @@ algo-xwsem/
   configs/inference.json          模型目录、GPU 分配、视频预算、分片大小
   configs/features/base.json      默认任务和算法修订号
   configs/storage.example.json    COS 和 ZOS 默认值，本地覆盖文件为 configs/storage.json
-  configs/export.example.json     数据库连接、导出范围、分页、超时及进度间隔
+  configs/export.defaults.json    创建日期、导出范围、分页、超时及进度间隔
   configs/embedding.json          十路维度和文本输入映射
   configs/similarity.json         标定、分组、权重与阈值
   configs/business.json           业务报告标题、分页、类型与建议文案
@@ -157,7 +159,7 @@ python tools/export_snapshot.py --albums 12 13 --kind finished --output data/his
 xwsem inspect data/history.jsonl
 ```
 
-- 上例的 12、13 是占位专辑 ID。[导出配置](../configs/export.example.json) 已预填连接地址、端口、库名和只读账号。密码优先读取 `XWSEM_DB_PASSWORD`，未设置或为空时读取 `db.password`。仅在内网导出机提供密码，GPU 机不需要数据库账号。
+- 上例的 12、13 是占位专辑 ID。导出机与 GPU 机须保持[成片创建日期](phase1-export.md#成片创建日期)一致，启用日期限制的外部成片清单须带有 Unix 秒整数 `create_time`。数据库连接信息仅在内网导出机提供，GPU 机不需要数据库账号。
 - [导出程序](../tools/export_snapshot.py)查有效专辑，再按[清单 SQL](history-manifest.sql) Q2 或 Q3 的相同条件统计并导出。每次在同一个只读一致性快照内记录上界及预期条数，默认按主键每页 1000 行，逐专辑对账。优先在专用只读副本上执行，避免长事务影响线上。截止时间限制业务创建时间，不会复原当时的表状态。
 - 仅适用于操作方有完整授权的专辑，文件夹级权限须在上游受限视图或数仓导出中落实。作业不代替权限审核。不要把包含身份凭证的签名 URL、全库账号或过期权限带到租机。
 - 自行导出时，对齐 `asset_id`、`album_id`、`version`、`kind`、`file_pid`、`file_type`。尽量带齐 Q2/Q3 的文件校验、类型、时间、ASR、来源字段。`inspect` 会检查重复业务版本和基础范围，输出 ASR 候选量。`asr_status=1` 本身无法独立证明原始转写与当前文件相符，换片信息不可信的清单设置 `reuse_asr=false`。
@@ -182,7 +184,7 @@ python tools/stage_models.py
 xwsem doctor
 ```
 
-- 如 GPU 机无法访问模型源，先在可下载权重的环境执行 [stage_models.py](../tools/stage_models.py)，再将 `weights/` 整体复制。首次下载解析并固定三个仓库的 commit 到 `weights/revisions.json`，下次按同一个版本下载。避免八个进程同时下载模型。推理时只读本地目录。
+- 如 GPU 机无法访问模型源，先在可下载权重的环境执行 [stage_models.py](../tools/stage_models.py)，再将 `/data/xwsem/weights/` 整体复制。首次下载解析并固定三个仓库的 commit 到 `/data/xwsem/weights/revisions.json`，下次按同一个版本下载。避免八个进程同时下载模型。推理时只读本地目录。
 - `doctor` 核对本地模型文件和每张卡的 BF16 小矩阵运算。它不实际加载三组大模型。第一批小样必须确认每个子进程启动日志、可用显存和三种模型输出。`doctor` 以及每次执行 `run` 都会重新读取模型文件计算摘要，有一次顺序磁盘读取的开销。
 - [storage.example.json](../configs/storage.example.json) 分别配置原片和输出桶。原片凭证使用 `XWSEM_COS_SECRET_ID`、`XWSEM_COS_SECRET_KEY`、`XWSEM_COS_TOKEN`。DMP 建议独立设置 `XWSEM_OUTPUT_SECRET_ID`、`XWSEM_OUTPUT_SECRET_KEY`、`XWSEM_OUTPUT_TOKEN`。也可通过 `XWSEM_STORAGE_CONFIG` 指定服务器私有配置，在 `cos` 和 `output` 下设置 `secretId`、`secretKey`、`token`。同一账户优先选环境变量整组，缺少专用输出凭证时才沿用原片账户。不同地域可用 `XWSEM_COS_REGION` 和 `XWSEM_OUTPUT_REGION` 分别覆盖。临时凭证到期后更新并重试。
 - 已有历史清单时，运行 `bash tools/run_phase1.sh source-check` 验证单条原片。需要尝试免密读取时加 `--public-media`，底层命令使用 `XWSEM_COS_DOWNLOAD_MODE=public`。只有显式标为公开的原片桶可选此模式。公开地址受 `cos.origins` 限制，不跟随重定向，仍校验大小和有效 MD5。已有 ASR 从清单读取。存储凭证、读取方式和代理地址不参与模型特征版本。

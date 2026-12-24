@@ -20,11 +20,11 @@ class Snapshot:
 
     @classmethod
     def load(cls, directory):
-        from ..features.index import Library, STATE, View
+        from ..features.index import Library, is_library, View
         if isinstance(directory, View):
             return directory
         root = Path(directory)
-        if (root / STATE).is_file():
+        if is_library(root):
             return Library(root)
         if (root / "snapshot").is_dir():
             root = root / "snapshot"

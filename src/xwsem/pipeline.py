@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -18,6 +19,7 @@ from . import media, snapshot
 from .features.planner import Job
 from .features.spec import configure, embedding_input, validate_output
 from .features.version import descriptor, feature_spec, ids, versions
+from .finished_range import FinishedRange
 from .models import Workers
 from .records import DIMS, digest, encode, script, sha
 
@@ -174,18 +176,21 @@ class Batch:
 
 
 def run(path, work, cfg, source, cache=None, worker_class=Workers, spec=None, stage_prefix=None,
-        *, feature="base", existing=None, plan=None, reuse=None):
+        *, feature="base", existing=None, plan=None, reuse=None, dates=FinishedRange()):
     cfg = configure(cfg, feature)
     desc = describe(cfg, spec)
     if existing and not plan:
         raise ValueError("请先生成指定基线的回填计划")
-    job = Job.replay(path, desc, existing, plan) if plan else Job(path, desc)
+    job = Job.replay(path, desc, existing, plan, dates=dates) if plan else Job(path, desc, dates=dates)
     if reuse is not None:
         if existing or plan or reuse.version != desc["feature_version"]:
             raise ValueError("增量复用需要同版本的有效历史库")
         job.existing = reuse
         job.header["existing_snapshot_id"] = reuse.snapshot_id
     base = job.manifest(cfg["part_rows"])
+    if dates.fields():
+        print(f"{dates}，按日期跳过 {job.skipped} 条，本次快照预计 {base['input_rows']} 条",
+              file=sys.stderr, flush=True)
     dims = base["dims"]
     version = digest(base)
     with locked(work), ExitStack() as stack, ThreadPoolExecutor(max_workers=cfg["workers"]) as threads:

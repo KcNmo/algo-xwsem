@@ -10,10 +10,10 @@ import re
 import sys
 import time
 
+from xwsem.finished_range import FinishedRange, export_config_path, mysql_checkpoint
+
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "configs/export.json"
-if not CONFIG.exists():
-    CONFIG = ROOT / "configs/export.example.json"
+CONFIG = export_config_path()
 SQL = ROOT / "docs/history-manifest.sql"
 DB_KEYS = ("HOST", "NAME", "USER", "PASSWORD")
 ASSET_KINDS = ("finished", "segment")
@@ -59,13 +59,14 @@ def queries():
     return [sql_step(1), *(statements(kind)[1] for kind in ASSET_KINDS)]
 
 
-def export(cur, albums, cutoff, output):
+def export(cur, albums, cutoff, output, *, dates=None):
     """保留旧版调用接口。调用方提供已授权的专辑、只读事务游标和文本流。"""
+    dates = dates or FinishedRange.from_config(load_config(CONFIG))
     tasks = []
     for album in identifiers(albums):
-        cur.execute(sql_step(1), dict(album_id=album, cutoff_s=cutoff))
+        cur.execute(sql_step(1), dict(album_id=album, cutoff_s=cutoff, **dates.sql_params()))
         tasks.extend(dict(row, album_id=str(album)) for row in cur.fetchall())
-    report = dict(cutoff_s=cutoff, partitions=tasks, by_kind=ASSET_KINDS,
+    report = dict(cutoff_s=cutoff, partitions=tasks, by_kind=ASSET_KINDS, **dates.fields(),
                   totals=dict(rows_expected=sum(t["rows_expected"] for t in tasks)))
     stream(cur, report, 1000, output.write, 5)
 
@@ -85,8 +86,10 @@ def load_config(path):
     cfg = json.loads(path.read_text(encoding="utf-8"))
     keys = {"default_kind", "allowed_album_ids", "page_size", "connect_timeout_s",
             "read_timeout_s", "progress_interval_s"}
-    if not isinstance(cfg, dict) or set(cfg) - {"db"} != keys or cfg["default_kind"] not in (*ASSET_KINDS, "all"):
+    if (not isinstance(cfg, dict) or set(cfg) - {"db", "finished_time_range"} != keys
+            or cfg["default_kind"] not in (*ASSET_KINDS, "all")):
         raise ValueError("导出配置字段或默认类型无效")
+    FinishedRange.from_config(cfg)
     db = cfg.get("db", {})
     if not isinstance(db, dict) or set(db) - {"host", "port", "name", "user", "password"}:
         raise ValueError("导出配置 db 必须是包含数据库连接字段的对象")
@@ -161,7 +164,7 @@ def check_db(cur, kinds):
     cur.execute("SELECT id FROM tblXwAlbum WHERE deleted=0 LIMIT 0")
     for kind in kinds:
         totals, page = statements(kind)
-        args = dict(album_id=0, cutoff_s=1, after_id=0, max_id=0, page_size=0)
+        args = dict(album_id=0, cutoff_s=1, after_id=0, max_id=0, page_size=0, **FinishedRange().sql_params())
         cur.execute(totals + " WHERE 1=0", args)
         cur.fetchall()
         cur.execute(page, args)
@@ -169,13 +172,13 @@ def check_db(cur, kinds):
     return dict(mode="check-db", read_only_snapshot=True, album_table=True, checked=list(kinds))
 
 
-def plan(cur, album_ids, kinds, cutoff):
+def plan(cur, album_ids, kinds, cutoff, dates=FinishedRange()):
     queries = {kind: statements(kind) for kind in kinds}
     tasks, combined, per_kind = [], Counter(), {k: Counter() for k in kinds}
     for album in album_ids:
         for kind in kinds:
             totals, _ = queries[kind]
-            cur.execute(totals, dict(album_id=album, cutoff_s=cutoff))
+            cur.execute(totals, dict(album_id=album, cutoff_s=cutoff, **dates.sql_params()))
             stats = {k: int(v) for k, v in cur.fetchone().items()}
             upper = stats.pop("max_id")
             if kind == "review":
@@ -192,7 +195,7 @@ def plan(cur, album_ids, kinds, cutoff):
             stats["size_gib"] = round(stats["file_bytes"] / 2**30, 4)
             stats["asr_candidate_pct"] = round(100 * stats["asr_candidates"] / count, 2) if count else None
     return dict(cutoff_s=cutoff, album_count=len(album_ids), totals=dict(combined),
-                by_kind=per_kind, partitions=tasks)
+                by_kind=per_kind, partitions=tasks, **dates.fields())
 
 
 def normalize(row, kind):
@@ -215,6 +218,7 @@ def normalize(row, kind):
 
 def stream(cur, report, page_size, write_line, interval):
     pages = {kind: statements(kind)[1] for kind in report["by_kind"]}
+    bounds = FinishedRange.from_config(report).sql_params()
     total = report["totals"]["rows_expected"]
     start = last = time.monotonic()
     done = 0
@@ -223,7 +227,7 @@ def stream(cur, report, page_size, write_line, interval):
     for task in report["partitions"]:
         kind = task["kind"]
         args = dict(album_id=int(task["album_id"]), cutoff_s=report["cutoff_s"],
-                    after_id=0, max_id=int(task["max_id"]), page_size=page_size)
+                    after_id=0, max_id=int(task["max_id"]), page_size=page_size, **bounds)
         count = 0
         while args["after_id"] < args["max_id"]:
             cur.execute(pages[kind], args)
@@ -270,11 +274,14 @@ def publish(path, write):
     tmp.unlink()
 
 
-def delta_window(args, kind, selection):
+def delta_window(args, kind, selection, dates):
     state = json.loads(args.state.read_text(encoding="utf-8")) if args.state else None
     if state is not None:
+        if "uda" in state:
+            raise ValueError("当前库已使用 UDA，请在 5090 上运行 update")
         if state["kind"] != kind or state["selection"] != selection:
             raise ValueError("同步范围变化，请核对专辑和素材类型")
+        dates.require_same(state)
         start = state["last_success_s"]
     else:
         start = args.start_s
@@ -283,7 +290,7 @@ def delta_window(args, kind, selection):
     if type(start) is not int or not 0 <= start < args.cutoff_s:
         raise ValueError("无效同步区间，截止秒数必须晚于上次成功时间")
     return dict(start_s=start, since_s=max(0, start - args.overlap_s), cutoff_s=args.cutoff_s,
-                previous_batch=state["batch_id"] if state else None), state
+                previous_batch=mysql_checkpoint(state)["batch_id"] if state else None, **dates.fields()), state
 
 
 def change_row(raw, kind):
@@ -293,19 +300,23 @@ def change_row(raw, kind):
     if row["deleted"] or not video:
         return dict({k: row[k] for k in ("album_id", "kind", "asset_id", "row_id", "version", "change_s")},
                     op="remove")
+    row.pop("deleted")
     return dict(row, op="upsert")
 
 
 def export_changes(cur, args, kinds, ids, size, window, state):
     """同一只读快照内计数和分页，导出过程不推进已提交水位。"""
     active = list(map(str, ids))
-    added = set(active) - set(state["albums"]) if state else set()
+    added = set(active) - set(mysql_checkpoint(state)["albums"]) if state else set()
     queries = {k: sql_step(6 if k == "finished" else 7).split("-- PAGE") for k in kinds}
+    bounds = FinishedRange.from_config(window).sql_params()
     tasks = []
     for album in active:
         for kind in kinds:
             params = dict(album_id=int(album), cutoff_s=args.cutoff_s, since_s=window["since_s"],
                           full_scan=int(args.reconcile or album in added))
+            if kind == "finished":
+                params.update(bounds)
             cur.execute("SELECT COUNT(*) AS n FROM (" + queries[kind][0] + ") t", params)
             tasks.append(dict(kind=kind, album_id=album, rows_expected=int(cur.fetchone()["n"]), params=params))
     report = dict(window, albums=active, partitions=tasks, page_size=size,
@@ -348,7 +359,7 @@ def export_changes(cur, args, kinds, ids, size, window, state):
 
 def arguments(argv, review):
     cli = argparse.ArgumentParser(description="导出历史媒体审核记录" if review else __doc__)
-    cli.add_argument("--config", type=Path, default=CONFIG, help="优先读取 configs/export.json，缺省使用 configs/export.example.json")
+    cli.add_argument("--config", type=Path, default=CONFIG, help="优先读取 configs/export.json，缺省使用 configs/export.defaults.json")
     scope = cli.add_mutually_exclusive_group()
     scope.add_argument("--albums", nargs="+", type=int, help="有完整权限的专辑 ID，以空格分隔")
     scope.add_argument("--all-albums", action="store_true", help="当前数据源和配置范围内的全部有效专辑")
@@ -407,12 +418,13 @@ def run(args, *, review=False):
     size = args.page_size or cfg["page_size"]
     selected = "review" if review else args.kind or cfg["default_kind"]
     kinds = ASSET_KINDS if selected == "all" else (selected,)
+    dates = FinishedRange.from_config(cfg) if "finished" in kinds else FinishedRange()
     requested = identifiers(args.albums) if args.albums else None
     changes = not review and (args.incremental or args.reconcile)
     scope = requested or cfg["allowed_album_ids"]
     selection = sorted(map(str, scope)) if scope else "all"
     if changes and not args.check_db:
-        window, state = delta_window(args, selected, selection)
+        window, state = delta_window(args, selected, selection, dates)
     with snapshot_cursor(cfg) as cur:
         if args.check_db:
             result = check_db(cur, kinds)
@@ -420,7 +432,7 @@ def run(args, *, review=False):
                 for k in kinds:
                     cur.execute(sql_step(6 if k == "finished" else 7),
                                 dict(album_id=0, cutoff_s=1, since_s=0, full_scan=0,
-                                     after_s=-1, after_id=0, page_size=0))
+                                     after_s=-1, after_id=0, page_size=0, **dates.sql_params()))
                     cur.fetchall()
             return result
         ids = albums(cur, requested, cfg["allowed_album_ids"], changes=changes)
@@ -430,7 +442,7 @@ def run(args, *, review=False):
             payload = json.dumps(report, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
             report["summary_sha256"] = hashlib.sha256(payload.encode()).hexdigest()
         else:
-            report = plan(cur, ids, kinds, args.cutoff_s)
+            report = plan(cur, ids, kinds, args.cutoff_s, dates)
             report.update(mode="dry-run" if args.dry_run else "export", kind=selected, page_size=size)
             if not review:
                 report.update(selection=selection, albums=list(map(str, ids)))

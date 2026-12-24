@@ -76,8 +76,10 @@ def compare(chunks, size, digest):
         raise VerificationError("回读字节数或 SHA-256 不一致")
 
 
-def upload_checked(client, cfg, path, key, receipt=None):
-    """COS 禁止覆盖。重试遇到同名对象时也必须完整下载并核对内容。"""
+def upload_checked(client, cfg, path, key, receipt=None, *, advance=False, etag=None):
+    """除发布指针外均禁止覆盖。重试也必须下载核验。"""
+    if advance and not key.endswith("/library/latest.json"):
+        raise ValueError("仅可更新素材库发布指针")
     validate_output(cfg)
     dest = cfg["output"]
     params = {"Bucket": dest["bucket"], "Key": key}
@@ -90,7 +92,12 @@ def upload_checked(client, cfg, path, key, receipt=None):
         stage = "COS PUT"
         try:
             try:
-                client.put_object(**params, Body=src, ACL="private", EnableMD5=True, ForbidOverwrite="true")
+                options = {} if advance else {"ForbidOverwrite": "true"}
+                if key.endswith("/library/latest.json"):
+                    options["CacheControl"] = "no-cache"
+                    if advance and etag:
+                        options["IfMatch"] = etag
+                client.put_object(**params, Body=src, ACL="private", EnableMD5=True, **options)
                 result["put"] = "uploaded"
             except Exception as exc:
                 if getattr(exc, "get_error_code", lambda: "")() not in ("FileAlreadyExists", "PreconditionFailed"):

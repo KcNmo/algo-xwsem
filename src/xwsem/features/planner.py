@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import tempfile
 
+from ..finished_range import FinishedRange
 from ..records import encode, inspect, rows, script, sha
 from .identity import business_key, clean, dependency, valid_sha
 from .reader import open_store
@@ -35,8 +36,10 @@ class Item:
 
 
 class Job:
-    def __init__(self, path, desc, *, existing=None, mode="all", albums=(), assets=(), selected_only=False):
+    def __init__(self, path, desc, *, existing=None, mode="all", albums=(), assets=(), selected_only=False,
+                 dates=FinishedRange()):
         self.desc = desc
+        self.dates = dates
         self.path = Path(path)
         self.source = open_store(path) if self.path.is_dir() else None
         self.existing = None
@@ -52,13 +55,24 @@ class Job:
             if self.source.group != "base" or self.source.manifest.get("simulation"):
                 raise ValueError("须使用真实的 base 来源快照")
             self.input_sha = self.source.snapshot_id
-            self.total = sum(not (self.source.row(key).get("revoked") or self.source.row(key).get("deleted"))
-                             for key in self.source.index)
+            self.total = self.skipped = 0
+            for key in self.source.index:
+                row = self.source.row(key)
+                if row.get("revoked") or row.get("deleted"):
+                    continue
+                if dates.includes(row):
+                    self.total += 1
+                else:
+                    self.skipped += 1
+            if not self.total and self.skipped:
+                raise ValueError(f"{dates}，快照内没有符合条件的成片")
         else:
             if self.paths:
                 raise ValueError("依赖基础字段时必须使用 base 快照作为输入")
             self.input_sha = sha(path)
-            self.total = inspect(path)["total"]
+            stats = inspect(path, dates=dates)
+            self.total = stats["total"]
+            self.skipped = stats.get("skipped_by_date", 0)
         if self.existing and (self.existing.group != desc["feature_group"]
                               or self.existing.manifest.get("simulation")):
             raise ValueError("已有快照必须属于目标特征组且非模拟数据")
@@ -67,18 +81,19 @@ class Job:
         self.header = dict(plan_format=1, selected_only=selected_only, mode=mode, albums=sorted(self.albums), assets=sorted(self.assets),
                            feature_group=desc["feature_group"], feature_version=desc["feature_version"],
                            input_sha=self.input_sha, source_snapshot_id=self.source.snapshot_id if self.source else None,
-                           existing_snapshot_id=self.existing.snapshot_id if self.existing else None)
+                           existing_snapshot_id=self.existing.snapshot_id if self.existing else None, **dates.fields())
         self.counts, self.actions = Counter(), Counter()
         self.plan_id = None
 
     def _source_rows(self):
         if self.source is None:
             for row in rows(self.path):
-                yield row, None if self.is_base else {}
+                if self.dates.includes(row):
+                    yield row, None if self.is_base else {}
             return
         for key in self.source.index:
             row = clean(self.source.row(key))
-            if row.get("deleted") or row.get("revoked"):
+            if row.get("deleted") or row.get("revoked") or not self.dates.includes(row):
                 continue
             if not valid_sha(row.get("content_id")):
                 raise ValueError("来源快照缺少有效内容摘要")
@@ -168,14 +183,16 @@ class Job:
             temp.flush()
             output.hardlink_to(temp.name)
         return dict(plan_id=sha(output), feature_version=self.desc["feature_version"],
-                    states=self.counts, actions=self.actions, total=self.counts.total(), output=str(output))
+                    states=self.counts, actions=self.actions, total=self.counts.total(), output=str(output),
+                    skipped_by_date=self.skipped, **self.dates.fields())
 
     @classmethod
-    def replay(cls, path, desc, existing, plan):
+    def replay(cls, path, desc, existing, plan, *, dates=FinishedRange()):
         with Path(plan).open(encoding="utf-8") as src:
             header = json.loads(src.readline())
+        dates.require_same(header)
         job = cls(path, desc, existing=existing, mode=header["mode"], albums=header["albums"],
-                  assets=header["assets"], selected_only=header["selected_only"])
+                  assets=header["assets"], selected_only=header["selected_only"], dates=dates)
         checksum = sha256()
         for line in job.lines():
             checksum.update(line.encode())
@@ -193,7 +210,8 @@ class Job:
                     input_rows=self.counts.total() - self.actions["skip"] if self.plan_id else self.total,
                     selected_only=self.selected_only, source_rows=self.total,
                     source_snapshot_id=self.header["source_snapshot_id"],
-                    existing_snapshot_id=self.header["existing_snapshot_id"], plan_id=self.plan_id)
+                    existing_snapshot_id=self.header["existing_snapshot_id"], plan_id=self.plan_id,
+                    **self.dates.fields())
 
 
 def unchanged_feature(manifest, previous, row):

@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "特征库发布清单 v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "release_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "previous_release_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "previous_release": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "batch_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "mode": {
+      "enum": [
+        "export",
+        "incremental",
+        "reconcile",
+        "compact",
+        "migrate"
+      ]
+    },
+    "cutoff_s": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "progress": {
+      "type": "object"
+    },
+    "index_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "catalog": {
+      "type": "string"
+    },
+    "catalog_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "rows": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "changes": {
+      "type": "string"
+    },
+    "changes_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "feature_group": {
+      "const": "base"
+    },
+    "feature_version": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "dtype": {
+      "const": "float16"
+    },
+    "dims": {
+      "const": {
+        "video": 512,
+        "script": 512,
+        "creative_idea": 256,
+        "hook": 256,
+        "story": 256,
+        "pain": 256,
+        "solution": 256,
+        "benefit": 256,
+        "proof": 256,
+        "presentation": 256
+      }
+    },
+    "schemas": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "release_id",
+    "previous_release_id",
+    "previous_release",
+    "batch_id",
+    "mode",
+    "cutoff_s",
+    "progress",
+    "index_id",
+    "catalog",
+    "catalog_sha256",
+    "rows",
+    "changes",
+    "changes_sha256",
+    "counts",
+    "feature_group",
+    "feature_version",
+    "dtype",
+    "dims",
+    "schemas"
+  ]
+}
