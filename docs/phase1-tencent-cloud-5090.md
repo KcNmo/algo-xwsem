@@ -367,7 +367,9 @@ python tools/stage_models.py
 xwsem doctor
 ```
 
-若 GPU 机无法访问 Hugging Face，在能访问模型仓库且已安装本项目的机器上安装 `huggingface-hub>=0.34,<1`，在可写的 `XWSEM_DATA_ROOT` 下准备权重。将完整的权重目录连同 `revisions.json` 复制到 GPU 机的 `$XWSEM_DATA_ROOT/weights/`，再运行 `xwsem doctor`。
+默认优先访问 Hugging Face，无法直连时自动使用 ModelScope。使用 ModelScope 需要先安装 Git LFS。要指定下载源，在已激活的环境中执行 `python tools/stage_models.py --source modelscope`，或给 5090 启动脚本设置环境变量 `XWSEM_WEIGHTS_SOURCE=modelscope`。下载脚本还支持 `auto`、`hf` 和 `hf-mirror`。
+
+模型与版本锁统一保存在 `$XWSEM_DATA_ROOT/weights/`，默认目录为 `/data/xwsem/weights/`。若 GPU 机无法联网，在能访问模型仓库且已安装本项目的机器上准备权重。使用 Hugging Face 时安装 `huggingface-hub>=0.34,<1`。将完整权重目录连同 `revisions.json` 复制到 GPU 机的上述目录，运行 `xwsem doctor`。首次建库使用这些本地权重时加 `--offline-models`。
 
 | GPU 编号 | 模型 | 任务 |
 |---|---|---|
