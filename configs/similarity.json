@@ -1,0 +1,33 @@
+{
+  "calibration_status": "experimental",
+  "calibration": {
+    "video": [[0, 0], [1, 1]],
+    "script": [[0, 0], [1, 1]],
+    "creative_idea": [[0, 0], [1, 1]],
+    "hook": [[0, 0], [1, 1]],
+    "story": [[0, 0], [1, 1]],
+    "pain": [[0, 0], [1, 1]],
+    "solution": [[0, 0], [1, 1]],
+    "benefit": [[0, 0], [1, 1]],
+    "proof": [[0, 0], [1, 1]],
+    "presentation": [[0, 0], [1, 1]]
+  },
+  "groups": {
+    "visual": {"video": 1.0},
+    "script": {"script": 1.0},
+    "creative": {"creative_idea": 0.65, "proof": 0.35},
+    "marketing": {"pain": 0.25, "solution": 0.45, "benefit": 0.30},
+    "narrative": {"hook": 0.40, "story": 0.60},
+    "presentation": {"presentation": 1.0}
+  },
+  "weights": {
+    "visual": 0.25, "script": 0.25, "creative": 0.20,
+    "marketing": 0.10, "narrative": 0.15, "presentation": 0.05
+  },
+  "min_coverage": {"overall": 0.60, "visual_context": 0.40},
+  "thresholds": {
+    "overall": 85, "visual_context": 85, "visual": 90, "script": 90, "creative": 85,
+    "marketing": 85, "narrative": 85, "presentation": 85,
+    "proof": 90, "low": 65, "review": 70
+  }
+}

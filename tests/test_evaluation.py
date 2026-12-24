@@ -1,0 +1,192 @@
+import csv
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from tools.demo_snapshot import demo, record, write
+from tools.ablation import analyze
+from xwsem import snapshot
+from xwsem.evaluation.classification import classify, compare_tags
+from xwsem.evaluation.report import evaluate
+from xwsem.evaluation.scoring import load_rules, score
+from xwsem.records import DIMS
+
+
+class ScoreTest(unittest.TestCase):
+    def setUp(self):
+        self.rules = load_rules()
+
+    def test_weighting_calibration_and_missing(self):
+        raw = {key: np.ones((2, 3)) for key in DIMS}
+        raw["video"][0, 0] = .3
+        raw["creative_idea"][0, 0] = .4
+        raw["proof"][0, 1] = np.nan
+        raw["creative_idea"][0, 1] = .5
+        raw["script"][1, 0] = np.nan
+        for x in raw.values():
+            x[0, 2] = np.nan
+        raw["video"][0, 2] = 1
+        raw["proof"][1, 1] = -0.5
+        self.rules["calibration"]["creative_idea"] = [[0, 0], [.5, .25], [1, 1]]
+        scores, coverage, proof = score(raw, self.rules)
+        self.assertAlmostEqual(scores["creative"][0, 0], 48)
+        self.assertAlmostEqual(scores["overall"][0, 0], 72.1)
+        self.assertAlmostEqual(scores["creative"][0, 1], 25)
+        self.assertAlmostEqual(coverage[0, 1], .9)
+        self.assertAlmostEqual(proof[1, 1], 0)
+        self.assertAlmostEqual(scores["visual_context"][1, 0], 100)
+        self.assertTrue(np.isnan(scores["overall"][1, 0]))
+        self.assertTrue(np.isnan(scores["visual_context"][0, 2]))
+        self.assertTrue(np.isnan(scores["marketing"][0, 2]))
+        self.assertAlmostEqual(scores["overall"][1, 2], 100)
+
+    def test_invalid_calibration_and_weights(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rules.json"
+            for key, name, value in (("weights", "visual", 7),
+                                     ("calibration", "script", [[0, 1], [1, 0]])):
+                cfg = load_rules()
+                cfg[key][name] = value
+                snapshot.save(path, cfg)
+                with self.assertRaises(ValueError):
+                    load_rules(path)
+
+    def test_multilabel(self):
+        _, item = record("Q")
+        _, other = record("H")
+        a, b = item["facts"]["fields"], other["facts"]["fields"]
+        b["creative"]["proof_method"].reverse()
+        b["conversion"]["offer"] = None
+        tags = compare_tags(a, b)
+        self.assertEqual(tags["proof_method"]["status"], "same")
+        self.assertEqual(tags["offer"]["status"], "unknown")
+        values = dict(visual=80, script=20, creative=50, marketing=90, narrative=91,
+                      presentation=95, overall=75, visual_context=np.nan)
+        types = classify(values, 97, False, tags, self.rules["thresholds"])
+        self.assertCountEqual(types, ["同卖点不同创意候选", "同模板候选", "同案例不同话术候选"])
+
+
+class ReportTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "example"
+        self.h, self.q = self.root / "history", self.root / "queries"
+
+    def report(self, name="report", **kwargs):
+        out = self.root / name
+        evaluate(self.h, self.q, out, **kwargs)
+        return [json.loads(s) for s in (out / "details.jsonl").read_text().splitlines()]
+
+    def test_real_cli_formats_and_counts_independent_of_top_k(self):
+        demo(self.root)
+        a, = self.report(block_size=1, top_k=1, write_pairs=True)
+        b, = self.report("all", block_size=20, top_k=10)
+        self.assertEqual(a["metrics"], b["metrics"])
+        self.assertEqual(a["eligible_ids"], 5)
+        self.assertEqual(a["eligible_files"], 4)
+        self.assertEqual(a["metrics"]["overall"]["evaluated_ids"], 4)
+        self.assertEqual(a["metrics"]["overall"]["high_ids"], 2)
+        self.assertEqual(a["metrics"]["overall"]["high_files"], 1)
+        self.assertEqual(a["metrics"]["overall"]["count_mode"], "partial")
+        self.assertEqual(a["metrics"]["script"]["high_ids"], 3)
+        self.assertEqual(len(a["matches"]["overall"]), 1)
+        self.assertIn("转化策略变化候选", a["labels"])
+        self.assertEqual(len(b["matches"]["visual_context"]), 1)
+        self.assertIn("同脚本重拍候选", b["matches"]["overall"][2]["labels"])
+        self.assertIn("同创意衍生候选", b["matches"]["overall"][2]["labels"])
+        files = self.root / "report"
+        self.assertEqual(len((files / "pairs.jsonl").read_text().splitlines()), 5)
+        with (files / "summary.csv").open(encoding="utf-8-sig") as src:
+            self.assertEqual(next(csv.DictReader(src))["overall_high_files"], "1")
+        with self.assertRaises(FileExistsError):
+            self.report()
+
+    def test_authorization_asof_same_file_and_id_versions(self):
+        write(self.q, [record("q", cid="bytes", available_from=50)])
+        write(self.h, [
+            record("q", available_from=1), record("segment", kind="segment", available_from=1),
+            record("arch", kind="archive", available_from=1), record("future", available_from=50),
+            record("revoked", revoked=True, available_from=1), record("gone", available_from=1, available_to=50),
+            record("private", scope_id="private", available_from=1),
+            record("unknown", create_time=1), record("match", cid="bytes", available_from=1),
+            record("match", cid="bytes", available_from=2, version="2")], size=2)
+        a, = self.report()
+        self.assertEqual(a["eligible_ids"], 1)
+        self.assertEqual(a["unknown_time_rows"], 1)
+        self.assertEqual(a["metrics"]["same_file"]["high_ids"], 1)
+        self.assertEqual(a["risk"], "同文件")
+        self.assertEqual(len(a["matches"]["overall"]), 1)
+
+    def test_query_batch_missing_and_no_comparable_rows(self):
+        write(self.q, [record("s", missing=("script",)), record("q", album_id="99"), record("active")])
+        write(self.h, [record("old"), record("past", available_to=25)])
+        a, b, c = self.report(batch_size=3)
+        self.assertEqual(a["primary_mode"], "visual_context")
+        self.assertIsNone(a["metrics"]["script"]["top_score"])
+        self.assertEqual(a["metrics"]["visual_context"]["high_ids"], 1)
+        self.assertEqual(b["risk"], "证据不足")
+        self.assertIsNone(b["metrics"]["overall"]["top_score"])
+        self.assertEqual(c["metrics"]["overall"]["count_mode"], "exhaustive")
+        self.assertEqual(c["metrics"]["overall"]["high_ids"], 1)
+
+    def test_scoring_change_does_not_rewrite_snapshot(self):
+        demo(self.root)
+        a, = self.report()
+        cfg = load_rules()
+        cfg["thresholds"]["overall"] = 98
+        path = self.root / "rules.json"
+        snapshot.save(path, cfg)
+        b, = self.report("strict", rules_path=path)
+        self.assertEqual(a["history_snapshot"], b["history_snapshot"])
+        self.assertEqual(a["embedding_version"], b["embedding_version"])
+        self.assertNotEqual(a["evaluation_version"], b["evaluation_version"])
+        self.assertEqual(b["metrics"]["overall"]["high_ids"], 0)
+
+    def test_ablation_requires_human_labels_and_separates_modes(self):
+        demo(self.root)
+        self.report(write_pairs=True)
+        pairs = self.root / "report/pairs.jsonl"
+        with self.assertRaisesRegex(ValueError, "人工标注"):
+            analyze(pairs, load_rules(), [90])
+        items = [json.loads(line) for line in pairs.read_text().splitlines()]
+        for item in items:
+            item["duplicate"] = int(item["history"]["asset_id"] in ("A", "A2"))
+        annotated = self.root / "labeled.jsonl"
+        annotated.write_text("".join(json.dumps(item) + "\n" for item in items))
+        report = analyze(annotated, load_rules(), [90, 97])
+        self.assertEqual(report["modes"]["overall"]["baseline"]["tp"], 2)
+        self.assertEqual(report["modes"]["visual_context"]["baseline"]["evaluated"], 1)
+        self.assertEqual(report["modes"]["overall"]["sweep"][1]["fn"], 2)
+        self.assertEqual(len(report["modes"]["overall"]["ablation"]), 8)
+
+    def test_500_records_exhaustive_counts_match_known_vectors(self):
+        data = [record(str(i), sim=.93 if i % 5 == 0 else .4, cid=str(i % 250)) for i in range(500)]
+        write(self.h, data, size=73)
+        write(self.q, [record("Q"), record("Q2", missing=("script",))])
+        a, b = self.report(block_size=31, top_k=3)
+        for item, mode in [(a, "overall"), (b, "visual_context")]:
+            self.assertEqual(item["eligible_ids"], 500)
+            self.assertEqual(item["metrics"][mode]["high_ids"], 100)
+            self.assertEqual(item["metrics"][mode]["high_files"], 50)
+            self.assertEqual(len(item["matches"][mode]), 3)
+
+    def test_invalid_snapshot_versions_and_unmatched_query(self):
+        write(self.h, [record("a")])
+        write(self.q, [record("b")], revision="old")
+        with self.assertRaisesRegex(ValueError, "understanding_version"):
+            self.report()
+        with self.assertRaisesRegex(ValueError, "指定"):
+            evaluate(self.h, self.h, self.root / "out")
+        with self.assertRaisesRegex(ValueError, "不存在"):
+            evaluate(self.h, self.h, self.root / "out", selected=["missing"])
+        self.assertFalse((self.root / "out").exists())
+        path = self.h / "manifest.json"
+        manifest = snapshot.read(path)
+        del manifest["dims"]["solution"]
+        snapshot.save(path, manifest)
+        with self.assertRaisesRegex(ValueError, "不兼容"):
+            snapshot.verify(self.h)

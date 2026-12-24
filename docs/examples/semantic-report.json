@@ -1,0 +1,65 @@
+{
+  "simulation": true,
+  "scope": "edu",
+  "query": "Q",
+  "feature_version": "semantic-v2",
+  "count_mode": "exhaustive_in_fixture",
+  "eligible_ids": 4,
+  "evaluated_ids": 4,
+  "top_score": 91.1,
+  "high_semantic_85": {
+    "video_ids": 2,
+    "distinct_files": 1
+  },
+  "high_script_90": {
+    "video_ids": 3,
+    "distinct_files": 2
+  },
+  "matches": [
+    {
+      "video_id": "B",
+      "content_id": "22",
+      "scores": {
+        "script": 93.5,
+        "creative": 95.0,
+        "expression": 72.0,
+        "visual": 95.0,
+        "overall": 91.1
+      }
+    },
+    {
+      "video_id": "B2",
+      "content_id": "22",
+      "scores": {
+        "script": 93.5,
+        "creative": 95.0,
+        "expression": 72.0,
+        "visual": 95.0,
+        "overall": 91.1
+      }
+    },
+    {
+      "video_id": "A",
+      "content_id": "11",
+      "scores": {
+        "script": 100.0,
+        "creative": 95.0,
+        "expression": 52.0,
+        "visual": 20.0,
+        "overall": 71.3
+      }
+    },
+    {
+      "video_id": "C",
+      "content_id": "33",
+      "scores": {
+        "script": 20.0,
+        "creative": 40.0,
+        "expression": 38.0,
+        "visual": 84.0,
+        "overall": 44.7
+      }
+    }
+  ],
+  "conclusion": "与 B、B2 高度相似，与 A 脚本接近但画面语义差异较大。优先检查能否测试新的论证方法。"
+}

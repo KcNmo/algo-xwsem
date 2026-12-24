@@ -1,0 +1,18 @@
+{
+  "models": {
+    "vl": "weights/Qwen3-VL-8B-Instruct",
+    "emb": "weights/Qwen3-VL-Embedding-2B",
+    "asr": "weights/Qwen3-ASR-1.7B"
+  },
+  "gpus": {"vl": [0, 1, 2, 3, 4], "emb": [5, 6], "asr": [7]},
+  "workers": 16,
+  "part_rows": 1024,
+  "max_file_bytes": 2147483648,
+  "max_duration_s": 900,
+  "frame_limit": {"vl": 120, "emb": 64},
+  "fps": 1.0,
+  "long_edge": 448,
+  "input_limit": 16384,
+  "reuse_asr": true,
+  "generation_limit": 1536
+}

@@ -1,0 +1,46 @@
+{
+  "cos": {
+    "region": "ap-beijing",
+    "bucket": "zyb-toufang-1253445850",
+    "secretId": null,
+    "secretKey": null,
+    "token": null,
+    "origins": [
+      "http://zyb-toufang-1253445850.cos.ap-beijing.myqcloud.com"
+    ],
+    "requestTimeoutSeconds": 30,
+    "downloadMode": "sdk"
+  },
+  "output": {
+    "region": "ap-beijing",
+    "bucket": "zyb-toufang-dmp-1253445850",
+    "secretId": null,
+    "secretKey": null,
+    "token": null,
+    "prefix": "xwsem/phase1",
+    "readback": "cos+zos"
+  },
+  "zos": {
+    "localProxy": null,
+    "socket": "/usr/local/var/run/zos.sock",
+    "buckets": [
+      {
+        "bucket": "zyb-toufang",
+        "devPrefix": "empty",
+        "isPublic": true,
+        "addr": null
+      },
+      {
+        "bucket": "zyb-toufang-dmp",
+        "devPrefix": "empty",
+        "isPublic": false,
+        "addr": null
+      }
+    ],
+    "client": {
+      "connectTimeout": "500ms",
+      "timeout": "360000ms",
+      "retry": 1
+    }
+  }
+}

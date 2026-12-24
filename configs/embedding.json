@@ -1,0 +1,19 @@
+{
+  "instruction": "Represent the user's input.",
+  "dimensions": {
+    "video": 512, "script": 512, "creative_idea": 256, "hook": 256, "story": 256,
+    "pain": 256, "solution": 256, "benefit": 256, "proof": 256, "presentation": 256
+  },
+  "sources": {
+    "creative_idea": ["creative.creative_idea"],
+    "hook": ["narrative.hook_content"],
+    "story": ["narrative.story_structure"],
+    "pain": ["marketing.pain"],
+    "solution": ["marketing.feature", "creative.mechanism"],
+    "benefit": ["marketing.benefit"],
+    "proof": ["creative.proof_case"],
+    "presentation": ["presentation.persona", "presentation.setting", "presentation.visual_style"]
+  },
+  "sequence_separator": " → ",
+  "field_separator": "。"
+}

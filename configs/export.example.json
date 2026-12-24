@@ -1,0 +1,15 @@
+{
+  "db": {
+    "host": "cetus-laxin-svc.mysql",
+    "port": 3306,
+    "name": "homework_zhibo_qudao",
+    "user": "hw_zhibo_qudao_r",
+    "password": ""
+  },
+  "page_size": 1000,
+  "default_kind": "all",
+  "allowed_album_ids": null,
+  "connect_timeout_s": 10,
+  "read_timeout_s": 300,
+  "progress_interval_s": 5
+}

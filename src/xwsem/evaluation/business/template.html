@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>素材重复度分析报告</title>
+<style>
+:root{color-scheme:light;--ink:#1b2942;--muted:#66758d;--line:#e2e7ef;--accent:#3155ce;--soft:#edf2ff}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6fa;color:var(--ink);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+button,input,select{font:inherit;color:inherit}button,select{cursor:pointer}
+button{background:white;border:1px solid var(--line);border-radius:8px;padding:7px 13px;display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:background .15s}
+button:hover,select:hover{color:var(--accent);background:var(--soft)}
+button:disabled{cursor:default;background:transparent;color:#909caf;opacity:.6}
+:focus-visible{outline:3px solid #7693ff;outline-offset:2px}
+svg{vertical-align:middle;flex-shrink:0}p,h1,h2,h3{margin:0}h1{font-size:29px;letter-spacing:-.6px;line-height:1.4}
+h2{font-size:18px;font-weight:650}h3{font-size:15px}small,.muted,footer{color:var(--muted);font-size:13px}
+.wrap{max-width:1280px;padding:0 36px;margin:auto}
+.bar{background:white;border-bottom:1px solid var(--line)}
+.flex,.top,.between,.brand,.tools{display:flex;align-items:center;gap:10px}
+.top,.between{justify-content:space-between}.top{height:62px}.brand{font-size:16px;font-weight:650}.brand small{font-weight:400;border-left:1px solid var(--line);padding-left:14px;margin-left:4px}
+.demo{font-size:12px;letter-spacing:.5px;background:#fff4da;border:1px solid #fae4b5;color:#925717;border-radius:6px;padding:3px 9px;font-weight:600}
+.heading{margin:29px 0 20px}.heading p{margin-top:6px}
+.panel{background:white;border:1px solid var(--line);border-radius:15px;box-shadow:0 3px 9px #1d315004;overflow:hidden}
+.overview{display:grid;grid-template-columns:1fr 1fr}
+.chart{padding:23px 28px}
+.chartBody{display:flex;gap:clamp(18px,3vw,44px);align-items:center;margin:13px 0 2px}
+.circle{position:relative;width:163px;flex-shrink:0;aspect-ratio:1;border-radius:50%}
+.center{position:absolute;inset:16px;border-radius:50%;background:white;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.center strong{font-size:36px;font-variant-numeric:tabular-nums;line-height:1.25;letter-spacing:-1px}
+#legend{flex:1;min-width:0}#legend button{font-size:13px;justify-content:start;gap:9px;width:100%;padding:6px 9px;border:0}
+#legend button[aria-pressed="true"]{background:var(--soft);color:var(--accent)}
+#legend b{margin-left:auto;font-variant-numeric:tabular-nums}#legend small{width:52px;text-align:right}
+.dot{width:9px;height:9px;display:inline-block;background:var(--tone);border-radius:50%;flex-shrink:0}
+.exact{--tone:#b03367;--bg:#fce9f1;--fg:#9f2256}
+.high{--tone:#ef6a58;--bg:#ffefec;--fg:#b2392c}
+.partial{--tone:#efad39;--bg:#fff5dc;--fg:#936009}
+.low{--tone:#1aa789;--bg:#e4f7f0;--fg:#06775a}
+.unknown{--tone:#98a6bb;--bg:#eef1f6;--fg:#506079}
+.take{border-left:1px solid var(--line);padding:23px 30px;background:linear-gradient(120deg,#f9fbff,#eff3ff)}
+.take h2{display:flex;align-items:center;gap:8px}.take svg{color:var(--accent)}
+#recap{margin-top:12px;display:grid;gap:8px}
+.insight{display:flex;align-items:baseline;gap:12px}
+.insight strong{font-size:21px;color:#2546b6;font-weight:650;min-width:55px;text-align:right;line-height:1.55;white-space:nowrap}
+.insight strong small{color:#3b58ad;font-weight:500;margin-left:4px}
+.insight p{font-size:13px;color:#4d5e7a}
+.take .muted,#batchNote{margin:15px 0 0;border-top:1px solid #dae3f7;padding-top:10px;font-size:12px}
+.list{margin-top:20px}.listHead{padding:21px 25px 18px;display:flex;flex-wrap:wrap;gap:14px;justify-content:space-between;align-items:center}
+#count{font-size:13px;font-weight:400;color:var(--muted);margin-left:9px}
+.tools{flex-wrap:wrap;gap:8px}.tools select,.search{background:white;border:1px solid #dce3ed;border-radius:8px;height:36px;font-size:13px;padding:0 9px;min-width:0}
+.search{display:flex;align-items:center;gap:6px;color:var(--muted)}.search input{width:158px;min-width:0;color:var(--ink);border:0;padding:0;outline:none;background:transparent}.search:focus-within{outline:2px solid #7693ff}
+.link{color:var(--accent);font-size:13px;padding:6px 8px;border:0;background:transparent}
+table{width:100%;border-spacing:0;border-collapse:collapse;text-align:left;table-layout:fixed}
+th{background:#f7f9fc;color:#5a6b83;font-size:13px;font-weight:500;padding:11px 12px}
+td{padding:15px 12px;font-size:13px;vertical-align:middle}
+th,td{border-block:1px solid #e8ecf3;overflow-wrap:anywhere}
+.list td:first-child,.list th:first-child{padding-left:25px}
+.list td:last-child,.list th:last-child{padding-right:25px}
+.list tbody tr{cursor:pointer}.list tbody tr:hover{background:#f7faff}
+.list th:nth-child(1){width:24%}.list th:nth-child(2){width:12%}.list th:nth-child(3){width:26%}.list th:nth-child(4){width:14%}
+.list th:nth-child(6){width:8%}
+.name{border:0;padding:0;color:var(--ink);background:none;text-align:left;font-weight:600;font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.5}
+.name:hover{background:none}.sub{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+.badge{display:inline-flex;gap:6px;align-items:center;border-radius:6px;padding:4px 9px;font-size:12px;background:var(--bg);color:var(--fg);font-weight:600;white-space:nowrap}
+.badge .dot{width:7px;height:7px}.num{font-size:16px;font-variant-numeric:tabular-nums}.arrow{white-space:nowrap;text-align:right;color:var(--accent)}
+#empty{text-align:center;color:var(--muted);padding:42px}#pages{padding:14px 24px}
+#pages button{font-size:13px;padding:4px 10px}
+footer{padding:17px 0 32px}
+dialog{width:min(850px,94vw);padding:0;max-height:91dvh;overflow-y:auto;border:0;border-radius:16px;color:var(--ink);box-shadow:0 18px 80px #0f214333}
+dialog::backdrop{background:#13203a70}
+body:has(dialog[open]){overflow:hidden}
+.dhead{padding:14px 26px;background:white;position:sticky;top:0;border-bottom:1px solid var(--line);z-index:1}
+.close{font-size:24px;width:33px;height:33px;line-height:1;color:var(--muted);padding:0}
+#detail{padding:22px 26px 30px;overflow-wrap:anywhere}
+#detail h2{font-size:21px;line-height:1.45;margin:7px 0 10px}
+#detail h3{margin:22px 0 9px}
+.call{padding:16px 18px;border-radius:10px;background:#f0f4ff;margin:16px 0}
+.call b{font-size:16px;color:#2546b6}.call p{margin-top:6px;line-height:1.75}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);padding:13px 0;border-radius:10px;margin-bottom:9px}
+.kpis div{padding:0 14px;border-left:1px solid var(--line)}.kpis div:first-child{border-left:none}
+.kpis strong{display:block;font-size:20px}
+#detail td,#detail th{padding:9px 10px;line-height:1.6;vertical-align:top}
+#detail th:first-child{width:16%}#detail th:nth-child(2){width:17%}
+#detail td[colspan]{grid-column:1/-1}.tag{color:#536782;font-size:12px;font-weight:550}.similar{color:#b54132}.different{color:#03775c}.check{color:#99640b}
+.tip{border-top:1px solid var(--line);padding:10px 0;display:flex;gap:13px}.tip b{color:#375ad0;min-width:48px}
+.notes{padding-left:20px;margin:8px 0}.notes li{margin:5px 0}
+[hidden]{display:none!important}
+@media(max-width:1120px){
+.list th:nth-child(1){width:21%}.list th:nth-child(3){width:24%}.list th:nth-child(4){width:16%}.list td,.list th{padding-inline:8px}
+.wrap{padding:0 20px}.chart,.take{padding:20px}.circle{width:135px}.chartBody{gap:12px}
+.listHead{padding:16px}.list td:first-child,.list th:first-child{padding-left:16px}
+.list td:last-child,.list th:last-child{padding-right:16px}.list th:nth-child(6){width:8%}
+}
+@media(max-width:880px){
+.overview{grid-template-columns:1fr}.take{border-left:none;border-top:1px solid var(--line)}
+.chartBody{gap:9%;justify-content:center}#legend{max-width:370px}.circle{width:152px}
+.tools{width:100%}.search{flex:1;min-width:150px}.search input{width:100%}
+.list table,.list tbody{display:block}.list thead{display:none}
+.list tr{padding:16px;display:grid;gap:10px 14px;grid-template-columns:1fr auto;border-top:1px solid var(--line)}
+.list td{border:none;padding:0!important}.list td:first-child{grid-column:1}.list td:nth-child(2){text-align:right}
+.list td:nth-child(3){grid-column:1/-1}.list td:nth-child(4){grid-column:2;grid-row:3;text-align:right}
+.list td:nth-child(5){grid-column:1;grid-row:3}.list td:last-child{display:none}.num{font-size:14px}#pages{border-top:1px solid var(--line)}
+}
+@media(max-width:600px){
+.wrap{padding:0 12px}.top{height:53px}.brand small{display:none}.brand{font-size:14px}
+.heading{margin:20px 3px 15px;align-items:start;gap:5px}.heading p{font-size:12px}h1{font-size:21px}.heading button{font-size:12px;white-space:nowrap;padding:5px 8px}
+.chart,.take{padding:14px}.chartBody{gap:8px;margin:6px 0}.circle{width:106px}.center{inset:11px}.center strong{font-size:25px}.center small{font-size:11px}
+#legend button{padding:6px 3px;gap:6px;font-size:12px}#legend small{width:42px;font-size:12px}
+.insight strong{font-size:18px;min-width:42px}.insight{gap:9px}
+.tools{display:grid;grid-template-columns:1fr 1fr}.search{grid-column:1/3}.tools select{width:100%;max-width:100%}
+.listHead{padding:13px}.listHead h2{font-size:16px}.list{margin-top:13px}
+#pages{padding:12px;font-size:12px}.list small{font-size:12px}
+#detail{padding:14px}.dhead{padding:12px 14px}#detail h2{font-size:18px}
+dialog{width:calc(100vw - 12px);max-width:none;max-height:96dvh}
+.kpis{grid-template-columns:1fr 1fr;gap:12px}.kpis div{border:0}.kpis small{font-size:12px}
+#detail table,#detail tbody{display:block}#detail thead{display:none}#detail tr{display:grid;grid-template-columns:1fr 1fr;gap:5px 10px;padding:10px 0;border-top:1px solid var(--line)}
+#detail td{padding:0;border:0;font-size:13px}#detail td:first-child{font-weight:600}#detail td:nth-child(2){text-align:right}#detail td[data-label]:before{content:attr(data-label);display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
+}
+@media print{
+body{background:white}.tools,#pages,.bar button,.heading button,.close,.arrow{display:none}
+.wrap{padding:0}.panel{box-shadow:none}body:has(dialog[open]) main{display:none}dialog[open]{position:static;max-height:none;width:100%;overflow:visible;box-shadow:none}tr,.take,.chart{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<div class="bar"><div class="wrap top">
+  <div class="brand">
+    <svg width="29" height="29" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#3458d7"/><path d="m7 8 12 8-12 8Z" fill="#fff"/><path d="m16 8 10 8-10 8" fill="none" stroke="#afd1ff" stroke-width="3" stroke-linejoin="round"/></svg>
+    玄武素材评测 <small>投放前选片</small>
+  </div>
+  <div class="flex"><span id="demo" class="demo" hidden>模拟数据</span><button class="link" id="help">统计口径</button></div>
+</div></div>
+<main class="wrap">
+  <div class="heading between"><div><h1 id="title">素材重复度分析报告</h1><p id="subtitle" class="muted"></p></div>
+    <button id="print"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v7H6zM16 12h2"/></svg>打印本页</button>
+  </div>
+  <noscript>请在支持 JavaScript 的浏览器中打开本地报告，或使用随附的业务选片表。</noscript>
+  <section class="panel overview">
+    <div class="chart"><h2>重复程度分布</h2>
+      <div class="chartBody">
+        <div id="circle" class="circle"><div class="center"><strong id="total"></strong><small>待评素材版本</small></div></div>
+        <div id="legend" aria-label="按重复程度筛选"></div>
+      </div>
+      <p class="muted" id="batchNote"></p>
+    </div>
+    <div class="take"><h2><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h9M4 11h6M4 17h5M12 16l3 3 6-8"/></svg>本批选片建议</h2><div id="recap"></div><p class="muted" id="caveat"></p></div>
+  </section>
+  <section class="panel list">
+    <div class="listHead"><h2>素材清单<span aria-live="polite" id="count"></span></h2>
+      <div class="tools">
+        <label class="search"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" aria-label="搜索素材、参考片 ID 或主题" placeholder="搜索 ID 或素材主题"></label>
+        <select id="level" aria-label="重复程度"><option value="">全部程度</option></select>
+        <select id="type" aria-label="重复类型"><option value="">全部类型</option></select>
+        <select id="action" aria-label="测试建议"><option value="">全部建议</option></select>
+        <button class="link" id="reset">重置</button>
+      </div>
+    </div>
+    <table aria-label="业务选片清单">
+      <thead><tr><th>素材主题与编号</th><th>重复程度</th><th>主要相似点与变化</th><th>相似历史素材</th><th>测试建议</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty" hidden>没有符合条件的素材。<button class="link" id="clear">清除筛选</button></div>
+    <div class="between" id="pages"><small id="range"></small><div class="flex"><button id="prev">上一页</button><small id="page"></small><button id="next">下一页</button></div></div>
+  </section>
+  <footer>点击素材查看同一条历史片的对比依据。相似素材按 ID 统计，文件按内容去重。类型可重叠，概览始终为全批次。</footer>
+</main>
+<dialog id="dialog" aria-labelledby="dialogTitle">
+  <div class="between dhead"><h3 id="dialogTitle"></h3><button id="close" class="close" aria-label="关闭">×</button></div>
+  <div id="detail"></div>
+</dialog>
+<script type="application/json" id="payload"><!--REPORT_DATA--></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const {settings,items} = JSON.parse($("payload").textContent);
+const {actions,levels,pageSize} = settings;
+const order = ["low","partial","high","exact","unknown"];
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+function badge(item) {
+  const b = el("span",null,"badge "+item.level);
+  b.append(el("i",null,"dot"),item.grade);
+  return b;
+}
+const totals = new Map(), types = new Map(), counts = new Map();
+function add(map, key){ map.set(key,(map.get(key)||0)+1); }
+for (const x of items){
+  add(totals,x.level); add(counts,x.action);
+  for (const t of new Set(x.types)) add(types,t);
+}
+document.title = $("title").textContent = settings.title;
+$("subtitle").textContent = "本批共 "+items.length+" 条，按素材版本统计 · 与各自专辑内可见的历史成片对比";
+$("demo").hidden = !settings.simulation;
+$("total").textContent = items.length;
+$("caveat").textContent = (settings.experimental?"当前为试验规则，结论请结合原片复核。":"")+"建议只考虑内容差异，不预测投放效果。";
+let start=0;
+const slices=[];
+for (const k of order){
+  const n=totals.get(k)||0, percent=n/items.length*100;
+  const btn=el("button",null,k);
+  btn.dataset.level=k;
+  btn.append(el("span",null,"dot"),levels[k],el("b",n+" 条"),el("small",Number(percent.toFixed(1))+"%"));
+  btn.onclick=()=>{$("level").value=$("level").value===k?"":k;filter();};
+  $("legend").append(btn);
+  $("level").add(new Option(levels[k]+" ("+n+")",k));
+  if(n){
+    const color=getComputedStyle(btn).getPropertyValue("--tone");
+    slices.push(color+" "+start+"% "+(start+percent)+"%");
+    start+=percent;
+  }
+}
+$("circle").style.background = "conic-gradient("+slices.join(",")+")";
+for (const [t,n] of types) $("type").add(new Option(t+" ("+n+")",t));
+for (const [k,text] of Object.entries(actions)){
+  if(counts.has(k)) $("action").add(new Option(text+" ("+counts.get(k)+")",k));
+}
+const count = k=>counts.get(k)||0;
+const repeated=(totals.get("exact")||0)+(totals.get("high")||0);
+$("batchNote").textContent=repeated ?
+  "建议先查看 "+repeated+" 条高度或完全重复的素材，确认是否有新的测试目的。" :
+  (totals.get("unknown")===items.length?"本批暂无可判断重复程度的素材。":"在可比较的范围内，没有发现高度或完全重复的素材。");
+function insight(n,title,description) {
+  if (!n) return;
+  const line=el("div",null,"insight"), amount=el("strong",n), copy=el("div");
+  amount.append(el("small","条"));
+  copy.append(el("b",title),el("p",description));
+  line.append(amount,copy); $("recap").append(line);
+}
+insight(count("test"),"优先看新创意","在已评范围内差异较明显，可以进入小批量选片。");
+insight(count("special")+count("variant"),"安排对照测试",
+  [["variant","可测试衍生版本"],["special","适合单独验证话术或转化方案"]].filter(([k])=>count(k)).map(([k,t])=>count(k)+" 条"+t).join("，")+"。");
+insight(count("revise")+count("skip")+count("review"),"先修改或核对",
+  [["revise","建议修改"],["skip","已有相同文件"],["review","需人工复核"]].filter(([k])=>count(k)).map(([k,t])=>count(k)+" 条"+t).join("，")+"。");
+let page=1, filtered=items;
+function filter(){
+  const keyword=$("search").value.trim().toLowerCase(), level=$("level").value, type=$("type").value, action=$("action").value;
+  filtered=items.filter(x=>(!level||x.level===level)&&(!type||x.types.includes(type))&&(!action||x.action===action)&&
+    (!keyword||[x.asset,x.subject,x.reference].some(s=>s!=null&&String(s).toLowerCase().includes(keyword))));
+  for(const btn of $("legend").children) btn.setAttribute("aria-pressed",String(btn.dataset.level===level));
+  page=1; render();
+}
+function reset(){
+  for(const k of ["level","type","action","search"]) $(k).value="";
+  filter();
+}
+function render(){
+  const from=(page-1)*pageSize, last=Math.min(filtered.length,from+pageSize);
+  $("rows").replaceChildren();
+  for(const x of filtered.slice(from,last)){
+    const tr=el("tr");
+    const name=el("button",x.subject,"name");
+    name.setAttribute("aria-label","查看素材 "+x.asset+" 版本 "+x.version+" 的详情");
+    const a=tr.insertCell();
+    a.append(name,el("span","ID "+x.asset+" · v"+x.version,"sub"));
+    tr.insertCell().append(badge(x));
+    tr.insertCell().append(el("span",x.overlap),el("small","变化线索 · "+x.change,"sub"));
+    const hit=tr.insertCell();
+    hit.append(el("b",x.hits==null?"—":x.hits+" 条","num"));
+    const basis=x.level==="exact"?"同文件":x.mode==="画面与内容"?"不含口播":"高度相似";
+    hit.append(el("span",x.files==null?"无法判断":x.files?x.files+" 个文件 · "+basis:
+      x.mode==="画面与内容"?"仅查画面与内容":"未达高度相似","sub"));
+    tr.insertCell().append(el("b",x.advice),el("span",x.reference==null?"暂无可比历史片":"对照 "+x.reference,"sub"));
+    tr.insertCell().append(el("span","详情 ›","arrow"));
+    tr.onclick=()=>showDetail(x);
+    $("rows").append(tr);
+  }
+  $("count").textContent="共 "+filtered.length+" 条";
+  $("empty").hidden=filtered.length>0;
+  $("pages").hidden=!filtered.length;
+  $("range").textContent="显示 "+(from+1)+" – "+last+" 条";
+  $("page").textContent=page+" / "+Math.ceil(filtered.length/pageSize);
+  $("prev").disabled=page===1; $("next").disabled=last>=filtered.length;
+}
+function show(title){
+  $("detail").replaceChildren();
+  $("dialogTitle").textContent=title;
+  $("dialog").showModal();
+  $("dialog").scrollTop=0;
+  return $("detail");
+}
+const status={similar:"高度相似",mixed:"部分接近",different:"差异较大",unknown:"信息不足",check:"记录有别",same:"记录一致"};
+function showDetail(x){
+  const box=show("素材 "+x.asset+" · v"+x.version+"   /   专辑 "+x.album);
+  box.append(badge(x),el("h2",x.subject),el("p","类型参考 · "+x.types.join(" / "),"muted"));
+  const call=el("div",null,"call");
+  call.append(el("b",x.advice),el("p",x.summary),el("p",x.guide));
+  box.append(call);
+  const kpis=el("div",null,"kpis");
+  for(const [title,n] of [["可见历史素材",x.eligible],["本次可比素材",x.evaluated],[x.basis+"素材",x.hits],["去重后文件数",x.files]]){
+    const k=el("div");k.append(el("small",title),el("strong",n??"—"));kpis.append(k);
+  }
+  box.append(kpis,el("p","对比方式 · "+x.mode+"　统计对象 · "+x.basis+"的历史素材","muted"));
+  if(x.notes.length){
+    const ul=el("ul",null,"notes muted");
+    for(const n of x.notes) ul.append(el("li",n));
+    box.append(ul);
+  }
+  if(x.reference!=null){
+    const ref=x.reference+" · v"+x.ref_version;
+    box.append(el("h3","对照历史素材 "+ref),el("p","下表仅比较这两条素材。文字来自内容识别，记录有别时请核对原片。","muted"));
+    const table=el("table"), head=table.createTHead().insertRow(), body=table.createTBody();
+    for(const t of ["对比项","判断","历史素材","当前素材"]) head.append(el("th",t));
+    for(const r of x.rows){
+      const tr=body.insertRow();
+      tr.insertCell().textContent=r.name;
+      tr.insertCell().append(el("span",status[r.status],"tag "+r.status));
+      if(r.key==="script"||r.key==="video"){
+        const c=tr.insertCell(); c.colSpan=2;
+        c.textContent=r.status==="unknown"?"缺少可比信息":r.key==="script"?"按完整口播语义对比，无法确定逐字重复程度。":"按整片画面对比，无法确定具体镜头是否复用。";
+      }else{
+        for (const [k,label] of [["old","历史素材"],["current","当前素材"]]){
+          const c=tr.insertCell(); c.textContent=r[k]||"未识别"; c.dataset.label=label;
+        }
+      }
+    }
+    box.append(table);
+  }
+  box.append(el("h3","编导参考"));
+  for(const [priority,text] of x.tips){
+    const tip=el("div",null,"tip"); tip.append(el("b",priority),el("span",text)); box.append(tip);
+  }
+}
+$("help").onclick=()=>{
+  const box=show("统计口径");
+  for(const [title,body] of [
+    ["范围与数量","按每条待评成片的版本统计。每条只比较同专辑、同授权范围内可见的历史成片，排除自身全部版本。概览百分比是批次占比。"],
+    ["重复程度","同一个视频文件优先判为完全重复。其余等级按本次可比范围内最接近的历史片判断。未发现明显重复仅适用于已评范围。"],
+    ["相似历史素材","完全重复时统计同一文件的历史素材。其他素材统计本次对比中高度相似的历史素材。按素材 ID 和不同文件分别去重，缺少对比证据时用横线表示。"],
+    ["内容解读","相似项和变化线索取自同一历史片，最多各列三项。类型可同时出现，分项不相加。文字记录有别可能来自识别差异，需复核。"],
+    ["测试建议","缺少口播时单独分析画面与内容。测试建议只依据素材差异，不推断历史投放表现、制作来源或审核结果。"]
+  ]) box.append(el("h3",title),el("p",body));
+};
+$("close").onclick=()=>$("dialog").close();
+$("dialog").onclick=e=>{if(e.target===$("dialog")) $("dialog").close();};
+$("print").onclick=()=>window.print();
+$("reset").onclick=$("clear").onclick=reset;
+$("prev").onclick=()=>{page--;render();};
+$("next").onclick=()=>{page++;render();};
+for(const id of ["level","type","action"]) $(id).onchange=filter;
+$("search").oninput=filter;
+filter();
+</script>
+</body>
+</html>

@@ -1,0 +1,125 @@
+{
+  "simulation": true,
+  "feature_version": "toy10-v1",
+  "rule_version": "demo-v1",
+  "query": "Q",
+  "duration_ms": 120000,
+  "scope": {
+    "album": "edu",
+    "before_exclusive": 100,
+    "exhaustive_in_fixture": true
+  },
+  "evaluated": {
+    "video_ids": 4,
+    "distinct_files": 3
+  },
+  "near_full": {
+    "video_ids": 2,
+    "distinct_files": 1
+  },
+  "high_script": {
+    "video_ids": 3,
+    "distinct_files": 2
+  },
+  "any_verified_footage": {
+    "video_ids": 3,
+    "distinct_files": 2
+  },
+  "top_rank_score": 86.9,
+  "verified_ms": 116000,
+  "visual_reuse": 0.9667,
+  "hook_reuse": 0.0,
+  "script_char_reuse": 1.0,
+  "matches": [
+    {
+      "content_id": 22,
+      "history_ids": [
+        "B",
+        "B2"
+      ],
+      "relation": "NEAR_FULL",
+      "script_high": true,
+      "rank_score": 86.9,
+      "scores": {
+        "script": 88.0,
+        "creative": 95.0,
+        "expression": 80.0,
+        "visual_semantic": 80.0
+      },
+      "char_coverage": 0.9,
+      "query_chars": [
+        [
+          50,
+          500
+        ]
+      ],
+      "query_coverage": 0.9,
+      "reference_coverage": 0.9,
+      "aligned_ms": [
+        [
+          12000,
+          120000,
+          12000,
+          120000
+        ]
+      ]
+    },
+    {
+      "content_id": 11,
+      "history_ids": [
+        "A"
+      ],
+      "relation": "NO_MATCH",
+      "script_high": true,
+      "rank_score": 66.5,
+      "scores": {
+        "script": 100.0,
+        "creative": 95.0,
+        "expression": 20.0,
+        "visual_semantic": 20.0
+      },
+      "char_coverage": 1.0,
+      "query_chars": [
+        [
+          0,
+          500
+        ]
+      ],
+      "query_coverage": 0.0,
+      "reference_coverage": 0.0,
+      "aligned_ms": []
+    },
+    {
+      "content_id": 33,
+      "history_ids": [
+        "C"
+      ],
+      "relation": "PARTIAL",
+      "script_high": false,
+      "rank_score": 38.0,
+      "scores": {
+        "script": 20.0,
+        "creative": 40.0,
+        "expression": 50.0,
+        "visual_semantic": 50.0
+      },
+      "char_coverage": 0.2,
+      "query_chars": [
+        [
+          0,
+          100
+        ]
+      ],
+      "query_coverage": 0.1333,
+      "reference_coverage": 0.1333,
+      "aligned_ms": [
+        [
+          4000,
+          20000,
+          32000,
+          48000
+        ]
+      ]
+    }
+  ]
+}
