@@ -1,0 +1,17 @@
+{
+  "cos": {
+    "bucket": "zyb-toufang-1253445850",
+    "region": "ap-beijing",
+    "downloadMode": "sdk"
+  },
+  "output": {
+    "bucket": "zyb-toufang-dmp-1253445850",
+    "region": "ap-beijing",
+    "prefix": "xwsem",
+    "readback": "cos+zos"
+  },
+  "zos": {
+    "buckets": [{"bucket": "zyb-toufang-dmp"}],
+    "socket": "/usr/local/var/run/zos.sock"
+  }
+}
