@@ -242,7 +242,7 @@ python tools/stage_models.py
 xwsem doctor
 ```
 
-若 GPU 机无法访问 Hugging Face，在可下载模型的机器上安装 `huggingface-hub>=0.34,<1` 并运行同一下载脚本。将完整的 `weights/` 目录连同 `revisions.json` 复制到 GPU 机，再运行 `xwsem doctor`。
+若 GPU 机无法访问 Hugging Face，可直接在 GPU 机加 `--source modelscope` 运行同一下载脚本（需 git-lfs，国内 CDN 实测 30~60 MB/s）；或先在可下载模型的机器上安装 `huggingface-hub>=0.34,<1` 运行下载脚本，将完整的 `weights/` 目录连同 `revisions.json` 复制到 GPU 机，再运行 `xwsem doctor`。
 
 | GPU 编号 | 模型 | 任务 |
 |---|---|---|

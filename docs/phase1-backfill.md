@@ -183,6 +183,7 @@ xwsem doctor
 ```
 
 - 如 GPU 机无法访问模型源，先在可下载权重的环境执行 [stage_models.py](../tools/stage_models.py)，再将 `weights/` 整体复制。首次下载解析并固定三个仓库的 commit 到 `weights/revisions.json`，下次按同一个版本下载。避免八个进程同时下载模型。推理时只读本地目录。
+- 无法出海直连时加 `--source modelscope`（需 git-lfs）：走国内 CDN，实测 30~60 MB/s，三个仓库约 15 分钟；下载后按 HF 官方文件集裁剪，权重摘要与 HF 源一致。hf-mirror 源对 xet 存储的仓库（如 Qwen3-VL-8B-Instruct）大文件 404，不能完整下载。
 - `doctor` 核对本地模型文件和每张卡的 BF16 小矩阵运算。它不实际加载三组大模型。第一批小样必须确认每个子进程启动日志、可用显存和三种模型输出。`doctor` 以及每次执行 `run` 都会重新读取模型文件计算摘要，有一次顺序磁盘读取的开销。
 - [storage.example.json](../configs/storage.example.json) 分别配置原片和输出桶。原片凭证使用 `XWSEM_COS_SECRET_ID`、`XWSEM_COS_SECRET_KEY`、`XWSEM_COS_TOKEN`。DMP 建议独立设置 `XWSEM_OUTPUT_SECRET_ID`、`XWSEM_OUTPUT_SECRET_KEY`、`XWSEM_OUTPUT_TOKEN`。也可通过 `XWSEM_STORAGE_CONFIG` 指定服务器私有配置，在 `cos` 和 `output` 下设置 `secretId`、`secretKey`、`token`。同一账户优先选环境变量整组，缺少专用输出凭证时才沿用原片账户。不同地域可用 `XWSEM_COS_REGION` 和 `XWSEM_OUTPUT_REGION` 分别覆盖。临时凭证到期后更新并重试。
 - 已有历史清单时，运行 `bash tools/run_phase1.sh source-check` 验证单条原片。需要尝试免密读取时加 `--public-media`，底层命令使用 `XWSEM_COS_DOWNLOAD_MODE=public`。只有显式标为公开的原片桶可选此模式。公开地址受 `cos.origins` 限制，不跟随重定向，仍校验大小和有效 MD5。已有 ASR 从清单读取。存储凭证、读取方式和代理地址不参与模型特征版本。
