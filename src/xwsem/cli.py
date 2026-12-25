@@ -25,6 +25,8 @@ def main():
     parser = argparse.ArgumentParser(description="玄武素材向量化与离线重复度评测")
     commands = parser.add_subparsers(dest="cmd", required=True)
     commands.add_parser("inspect").add_argument("input", type=Path)
+    from .clustering import add_command
+    add_command(commands)
     p = commands.add_parser("business", help="使用已有技术报告重新生成业务报告")
     p.add_argument("--report", type=Path, required=True, help="包含 manifest.json 和 details.jsonl 的评测目录")
     p.add_argument("--output", type=Path, required=True, help="新的业务报告目录")
@@ -103,6 +105,14 @@ def main():
     args = parser.parse_args()
     if args.cmd == "inspect":
         result = inspect(args.input, dates=FinishedRange.configured())
+    elif args.cmd == "cluster-publish":
+        from .clustering.publish import publish
+        result = publish(args.report)
+    elif args.cmd == "cluster":
+        from .clustering.report import cluster
+        options = vars(args).copy()
+        options.pop("cmd")
+        result = cluster(**options)
     elif args.cmd == "init-library":
         from .features.sync import initialize
         result = initialize(args.library, args.work, args.summary, publish_prefix=args.publish_prefix,

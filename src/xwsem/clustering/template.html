@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:; base-uri 'none'; form-action 'none'">
+<title>素材聚类分析</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <div class="row identity">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="#345de9"/>
+        <g fill="white"><circle cx="10" cy="10" r="3.5"/><circle cx="21.5" cy="9" r="2.5" opacity=".72"/>
+        <circle cx="15.5" cy="17" r="3"/><circle cx="23" cy="22" r="3.5"/><circle cx="8" cy="23" r="2" opacity=".72"/></g>
+      </svg>
+      <h1>素材聚类分析</h1><span id="demo" hidden>模拟数据</span>
+    </div>
+    <nav class="row" aria-label="切换页面">
+      <button id="mapTab" aria-pressed="true"><i data-icon="map"></i>分布地图</button>
+      <button id="statsTab"><i data-icon="bars"></i>统计分析</button>
+      <button id="pairsTab" hidden><i data-icon="copy"></i>重复复核</button>
+      <button id="daysTab" hidden><i data-icon="date"></i>历史趋势</button>
+    </nav>
+    <div class="row actions">
+      <span class="row muted" id="dates"></span>
+      <button id="help"><i data-icon="help"></i>统计口径</button>
+      <button id="download" class="primary"><i data-icon="download"></i>导出清单</button>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <noscript>请启用 JavaScript 查看地图或打开同目录的 CSV 文件。</noscript>
+  <div class="between options">
+    <div class="row"><span class="muted">聚类视角</span><div class="row choices" id="views"></div></div>
+    <div class="row"><span class="muted">聚类粒度</span><div class="row choices" id="levels"></div></div>
+  </div>
+  <div id="warning" hidden></div>
+  <section id="metrics" class="panel" aria-label="选定范围概览"></section>
+  <div id="explore">
+    <div class="layout">
+      <section class="panel map">
+        <div class="between sectionHead">
+          <div class="row"><h2>素材分布</h2><small id="points"></small></div>
+          <div class="row mapTools">
+            <select aria-label="着色依据" id="color">
+              <option value="cluster">按聚类着色</option><option value="album">按专辑着色</option>
+              <option value="date">按日期着色</option><option value="subject">按学科着色</option>
+            </select>
+            <button id="tags" aria-label="显示标签" title="显示标签" aria-pressed="true"><i data-icon="tag"></i></button>
+            <div class="row tools" aria-label="地图工具">
+              <button data-tool="pan" aria-label="拖动" title="拖动" aria-pressed="true"><i data-icon="hand"></i></button>
+              <button data-tool="box" aria-label="框选" title="框选"><i data-icon="box"></i></button>
+              <button data-tool="lasso" aria-label="套索选择" title="套索选择"><i data-icon="lasso"></i></button>
+            </div>
+            <button id="expand" aria-label="放大地图" title="放大地图"><i data-icon="expand"></i></button>
+          </div>
+        </div>
+        <div id="plot">
+          <canvas id="map" aria-label="二维素材分布。也可通过聚类排行和素材清单查看各点详情。"></canvas>
+          <div id="captions"></div>
+          <div class="tools" id="zoom">
+            <button id="plus" title="放大" aria-label="放大"><i data-icon="plus"></i></button>
+            <button id="minus" title="缩小" aria-label="缩小"><i data-icon="minus"></i></button>
+            <button id="reset" title="恢复视野" aria-label="恢复视野"><i data-icon="fit"></i></button>
+          </div>
+          <div id="selection" hidden></div><div id="tip" role="tooltip" hidden></div>
+          <div id="blank" hidden>当前视角无可投影的文件</div>
+        </div>
+        <div class="between foot"><div class="row" id="legend"></div><small id="hint"></small></div>
+      </section>
+      <aside class="panel" id="rank" aria-label="聚类排行与详情"></aside>
+    </div>
+    <section class="panel list" id="list">
+      <div class="between sectionHead">
+        <div class="row"><h2>素材清单</h2><small id="count" aria-live="polite"></small></div>
+        <div class="row filters">
+          <label class="row search"><i data-icon="search"></i><input id="query" type="search" placeholder="搜索 ID、摘要、知识点" aria-label="搜索素材"></label>
+          <select id="album" aria-label="筛选专辑"></select><select id="subject" aria-label="筛选学科"></select>
+          <select id="status" aria-label="筛选状态"><option value="">全部状态</option><option value="1">已成簇</option><option value="0">离群</option><option value="-1">缺少特征</option></select>
+          <button id="clear" class="link">重置</button>
+        </div>
+      </div>
+      <div id="rows" class="scroll"></div>
+      <div class="row pager"><button id="prev">上一页</button><small id="page"></small><button id="next">下一页</button></div>
+    </section>
+  </div>
+  <div id="stats" hidden></div>
+  <section id="audit" hidden>
+    <div id="totals" class="panel"></div>
+    <div id="history" hidden></div>
+    <div id="compare">
+      <div class="between controls">
+        <div class="row">
+          <select id="reason" aria-label="选择复核类型"></select>
+          <select id="since" aria-label="选择成片日期"></select>
+          <input type="search" class="search" id="findPair" placeholder="素材 ID 或口播" aria-label="查找配对">
+        </div>
+        <div class="row">
+          <label class="link mediaPick">关联本地原片<input id="videos" type="file" accept="video/*" multiple hidden></label>
+          <button id="exportReview" class="primary">导出复核</button>
+        </div>
+      </div>
+      <div id="pairPanel"></div>
+    </div>
+  </section>
+  <footer id="source"></footer>
+</main>
+<dialog id="dialog" aria-labelledby="dialogTitle"><div class="between sectionHead"><h2 id="dialogTitle"></h2>
+  <button id="close" aria-label="关闭"><i data-icon="close"></i></button></div><div id="body"></div>
+</dialog>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>/*SCRIPT*/</script>
+<script>/*REVIEW*/</script>
+</body>
+</html>

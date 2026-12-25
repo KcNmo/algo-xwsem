@@ -13,6 +13,7 @@
 - [特征组、独立版本与按需回填](docs/phase1-features.md) · [基础任务声明](configs/features/base.json)
 - [一期评分、校准与报告说明](docs/phase1-evaluation.md)
 - [业务选片报告与复核示例](docs/business-report.md) · [业务文案与展示配置](configs/business.json)
+- [选定范围内的素材聚类、分布地图和多样性分析](docs/clustering.md) · [模拟数据生成器](tools/demo_cluster.py)
 - [V2 字段字典](docs/understanding-v2.md) · [内容理解示例](docs/examples/understanding_v2.json) · [JSON Schema](schemas/understanding_v2.json) · [通用提示词](prompts/understanding_v2.txt) · [教育规则](prompts/education_v1.txt)
 - [推理配置](configs/inference.json) · [向量构造配置](configs/embedding.json) · [评分配置](configs/similarity.json) · [三期规划](docs/offline-video-evaluation.md)
 
@@ -85,6 +86,28 @@ cat work/demo/report/summary.csv
 单条技术示例中有 5 个可见历史 ID。4 个有可比口播，其中 2 个综合达标，指向同一个文件。另一个 ID 缺口播，单列于 `visual_context`。展示 1 个样例不会改变全量计数。
 
 [模拟汇总 CSV](docs/examples/phase1-simulated/summary.csv) · [模拟明细 JSONL](docs/examples/phase1-simulated/details.jsonl)
+
+## 探索一批成片的聚类分布
+
+`xwsem cluster` 从正式库或已提交的 base 快照中筛选成片，按文件去重，在选中范围内独立聚类。浏览器离线打开 `cluster_report.html`，可切换七种视角、框选和导出清单、查看代表片、专辑分布和每日趋势。使用当前 Python 3.12 环境安装可选依赖。
+
+```bash
+uv pip install -e '.[cluster]'
+# 1,200 个独立模拟文件，输出 work/cluster-demo/report/cluster_report.html
+python -m tools.demo_cluster work/cluster-demo
+# 从正式库读取。日期按北京时间，报告目录必须是新目录
+xwsem cluster --input /data/xwsem/library --start-date 2026-12-09 --end-date 2026-12-23 \
+  --views all --resolution all --output work/reports/cluster-01
+```
+
+聚类只使用现有特征，不消耗 GPU，不修改正式库或每日评测。用 `--views extended` 查看开场等五个扩展视角，用 `--review` 对小范围素材生成近重复候选、逐日历史趋势和人工复核页。见[筛选条件、评分口径、资源与抽样说明](docs/clustering.md)。
+
+[5090 专辑演示](tools/5090/README.md#专辑演示)从本地 CSV 开始，默认取高中业务专辑 384 的 2026-12-09 至 2026-12-23 成片，在独立目录完成 GPU 向量化和 CPU 分析。默认仅发布报告至 DMP 演示目录。
+
+```bash
+bash tools/5090/demo.sh --dry-run
+bash tools/5090/demo.sh --preview-pairs 3
+```
 
 ## 导出范围和结果
 

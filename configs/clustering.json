@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "defaults": {"neighbors": 25, "min_score": 70, "min_size": 4},
+  "views": {
+    "hook": {"label": "开场", "channels": {"hook": 1}},
+    "pain": {"label": "痛点", "channels": {"pain": 1}},
+    "solution": {"label": "解决方案", "channels": {"solution": 1}},
+    "proof": {"label": "案例", "channels": {"proof": 1}},
+    "benefit": {"label": "利益点", "channels": {"benefit": 1}}
+  },
+  "quality": {"ann_sample": 32, "stability": true, "score_delta": 5},
+  "review": {"max_records": 5000, "require": ["overall", "visual", "script"]}
+}
