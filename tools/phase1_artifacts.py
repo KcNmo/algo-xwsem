@@ -3,8 +3,9 @@ import sys
 
 from tools import batches, export_snapshot as exporter
 from xwsem import snapshot
-from xwsem.evaluation.business.report import TEMPLATE, load_config
+from xwsem.evaluation.business.report import business_version
 from xwsem.evaluation.report import evaluate
+from xwsem.evaluation.publish import checked_manifest, publish_report
 from xwsem.evaluation.scoring import load_rules, version
 from xwsem.layout import data_root, library_partition
 from xwsem.features.index import Library
@@ -12,7 +13,7 @@ from xwsem.features.reader import lines
 from xwsem.features.sync import initialize, publish_current, summary
 from xwsem.finished_range import FinishedRange, mysql_checkpoint
 from xwsem.storage import settings, validate_output
-from xwsem.records import digest, encode, inspect, sha
+from xwsem.records import digest, encode, inspect
 
 
 def locate(batch=None):
@@ -54,7 +55,7 @@ def export_daily(reconcile="0"):
     if (info["previous_batch"] != mysql_checkpoint(state)["batch_id"] or info["start_s"] != state["last_success_s"]
             or info["kind"] != state["kind"] or info["selection"] != state["selection"]):
         raise ValueError("已有增量批次与回传状态不匹配")
-    print(f"请传输 {target} 和 {meta}\nGPU 机执行 ./tools/5090/mysql.sh sync --batch {target.stem} --publish --no-report")
+    print(f"请传输 {target} 和 {meta}\nGPU 机执行 ./tools/5090/mysql.sh sync --batch {target.stem}")
     return target
 
 
@@ -129,34 +130,33 @@ def init(publish_prefix=None):
     print(encode(Library(base).verify()))
 
 
-def report(query_id, publish="0"):
+def report(query_id, publish="0", *additional):
     library = Library(data_root() / "library")
     if not query_id:
         query_id = next((key[-2] for key in library.index if key[1] == "finished"), None)
     if not query_id:
         raise ValueError("当前没有可评成片")
+    selected = sorted({query_id, *additional})
     index = library.snapshot_id
     rules = version(load_rules())
-    key = digest([index, query_id, rules, load_config(), sha(TEMPLATE)])
-    out = data_root() / "reports" / library_partition(library.state) / f"check-{key}"
-    files = ("summary.csv", "details.jsonl", "business_report.html", "business_summary.csv")
+    key = digest([index, selected, rules, business_version()])
+    day = library_partition(library.state)
+    out = data_root() / "reports" / day / f"check-{key}"
     if out.exists():
-        saved = snapshot.read(out / "manifest.json")
+        saved = checked_manifest(out)
         if (saved["history_snapshot"] != index or saved["query_snapshot"] != index
                 or saved["evaluation_version"] != rules
-                or any(sha(out / name) != saved["checksums"][name] for name in files)
-                or {row["query"]["asset_id"] for row in lines(out / "details.jsonl")} != {query_id}):
+                or {row["query"]["asset_id"] for row in lines(out / "details.jsonl")} != set(selected)):
             raise ValueError(f"报告校验失败，请检查 {out}")
         print("复用已校验的报告")
     else:
         view = library.view()
-        evaluate(view, view, out, selected=[query_id])
+        context = dict(type="single" if len(selected) == 1 else "batch", index_id=index, dt=day[3:],
+                       release_id=library.state.get("release_id"), batch_id=key)
+        evaluate(view, view, out, selected=selected, context=context)
+    print(f"业务报告位于 {out / 'business_report.html'}", flush=True)
     if publish == "1":
-        remote = snapshot.Archive(output_prefix(), out.relative_to(data_root()).as_posix())
-        for name in (*files, "manifest.json"):
-            remote.upload(out / name, name)
-        print(encode(dict(bucket=remote.bucket, prefix=remote.prefix, verified=remote.verified)))
-    print(f"素材 {query_id} 的业务报告位于 {out / 'business_report.html'}")
+        print(encode(publish_report(out, output_prefix())))
 
 
 if __name__ == "__main__":

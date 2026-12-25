@@ -28,7 +28,7 @@ bash tools/run_phase1.sh status
 
 首次运行先[配置存储](#第一次上机配置存储)。如果首次作业中断、有待续跑批次、旧库范围不同或只有远端库，先看[续跑与故障处理](#续跑与故障处理)。
 
-UDA 和 MySQL 入口默认执行 `update`，会提交并发布。回补和 CSV 导入可先用 `--dry-run` 预估。三个入口都调用 [run_phase1.sh](../tools/run_phase1.sh)，沿用原配置、特征库、缓存和任务锁。环境准备、存储验收、独立发布和评测仍使用通用入口。
+UDA 和 MySQL 入口默认执行 `update`，会提交并发布。回补和 CSV 导入可先用 `--dry-run` 预估。三个入口都调用 [run_phase1.sh](../tools/run_phase1.sh)，沿用原配置、特征库、缓存和任务锁。环境准备和存储验收使用通用入口。已有向量可直接使用 [evaluate.sh](../tools/5090/evaluate.sh) 评测。
 
 > **UDA 和 MySQL 初始扫描、手动 SQL 默认筛选北京时间 2026-12-09 至 2026-12-23 创建的成片，首尾两天都包含。** 这 15 天的日期固定。每日 UDA 仍导出全部有效成片。要增加一段日期，用 `backfill`。CSV 按清单选取授权成片，允许导入范围外的单条记录。
 
@@ -45,7 +45,7 @@ UDA 和 MySQL 入口默认执行 `update`，会提交并发布。回补和 CSV �
 - **成片创建日期**按 `create_time` 筛选。当前范围从 `2026-12-09 00:00:00` 起，到 `2026-12-24 00:00:00` 前。完整处理该范围需要 `20261223` 或更新的完整分区。范围内成片在截止日后发生的换片、转写变化和删除仍会同步。
 - **实际覆盖范围**以 `status` 为准。`finished_time_range` 记录首次配置，`finished_coverage` 记录已覆盖的日期区间。手动导入的范围外成片按单条维护。
 
-5090 依次查找 `XWSEM_EXPORT_CONFIG` 指定的文件、`configs/export.json`、[仓库默认配置](../configs/export.defaults.json)。首次建库前核对以下字段，保留配置里的其他字段。`allowed_album_ids` 填授权专辑 ID 列表，`null` 表示接受上游清单中的全部专辑。5090 筛选前会把完整分区下载到本机。
+5090 依次查找 `XWSEM_EXPORT_CONFIG` 指定的文件、`configs/export.json`、[仓库默认配置](../configs/defaults/export.json)。首次建库前核对以下字段，保留配置里的其他字段。`allowed_album_ids` 填授权专辑 ID 列表，`null` 表示接受上游清单中的全部专辑。5090 筛选前会把完整分区下载到本机。
 
 ```json
 {
@@ -93,7 +93,7 @@ df -i "$XWSEM_DATA_ROOT"
 
 ## 第一次上机配置存储
 
-已有可用的私有配置时直接核对桶和前缀。程序优先读取 `XWSEM_STORAGE_CONFIG` 指定的文件，其次读取 `configs/storage.json`。首次没有配置时，可将以下不含凭证的 JSON 保存为 `configs/storage.json`，权限设为 `600`。不要覆盖既有配置。
+程序依次查找 `XWSEM_STORAGE_CONFIG` 指定的文件、`configs/storage.json`、[默认存储配置](../configs/defaults/storage.json)。已有私有配置时直接核对桶和前缀。首次需要自定义时，可将以下默认值保存为 `configs/storage.json`，权限设为 `600`。凭证仅写入本机私有配置或通过环境变量注入。
 
 ```json
 {
@@ -165,7 +165,36 @@ bash tools/run_phase1.sh source-check
 bash tools/run_phase1.sh smoke
 ```
 
-核对 `check` 打印的创建日期和预计条数。`source-check` 应输出 `ok=true`，可加 `--query-id` 指定首次清单中的成片。试跑后在授权环境抽查 `tmp/smoke/snapshot/part-000000/facts.jsonl` 中的 `fields`、`script` 和 `asr_origin`。确认结果后继续执行。
+核对 `check` 打印的创建日期和预计条数。`source-check` 应输出 `ok=true`，可加 `--query-id` 指定首次清单中的成片。
+
+### 检查内容理解 V2
+
+三种数据源共用 [V2 提示词和字段定义](understanding-v2.md)。模型一次生成七组 26 个字段，包括摘要、关键词、产品形态及五个教育字段。新增字段随 `facts.jsonl` 发布，沿用 10 通道、1536 维 FP16 向量。默认抽帧数、输入 16384 Token 和输出 1536 Token 的上限保持不变。输出校验失败时最多纠错一次。
+
+**升级前检查**　尚未建库时直接运行新版。已有 V1 库时保留其数据和状态，旧库可在同版本内评测。V2 的提示词、结构与缓存身份均已变化，若要切换须统一重新生成目标范围的特征并验收，不能混入旧库，也不能用整理分片代替重算。旧版未完成作业不要沿用到新版。检查已有库时，读取 `library/catalog/<index_id>/manifest.json` 的 `schema_version`，或核对发布记录中引用的 `schemas/facts_v2.json`。
+
+首次试跑后可执行以下只读检查，汇总物理特征行、可用时间轴、纠错次数和生成长度，不打印原始口播。该命令适用于上面的 `smoke` 快照。
+
+```bash
+.venv/bin/python - <<'PY'
+import json, os
+from pathlib import Path
+from xwsem.understanding.validator import validate
+
+root = Path(os.environ.get("XWSEM_DATA_ROOT", "/data/xwsem")) / "tmp/smoke/snapshot"
+manifest = json.loads((root / "manifest.json").read_text())
+assert manifest["schema_version"] == 2 and sum(manifest["dims"].values()) == 1536
+rows = [json.loads(line) for p in root.glob("part-*/facts.jsonl") for line in p.read_text().splitlines()]
+assert rows
+for row in rows:
+    validate(row["fields"])
+print("特征行", len(rows), "有分句时间", sum(bool(r["asr_segments"]) for r in rows))
+print("发生过纠错的行数", sum(len(r["vl_output_tokens"]) > 1 for r in rows))
+print("每行平均生成 Token（含纠错）", round(sum(sum(r["vl_output_tokens"]) for r in rows) / len(rows)))
+PY
+```
+
+在授权环境抽查 `fields.general`、`fields.education`、`script`、`asr_origin` 与 `asr_segments`。确认模型能区分购买者和使用者、教学知识点和教学方法、直播间引流和课程形态。无时间戳时使用全文，无口播时仅依靠画面。超过上下文预算会先去掉时间标记，全文仍超限时检查 `failures.jsonl` 中的 `context_limit`。通过后继续全量建库。
 
 ```bash
 ./tools/5090/uda.sh resume --from full --to init --publish
@@ -173,7 +202,7 @@ bash tools/run_phase1.sh status
 .venv/bin/xwsem verify-library --library "$XWSEM_DATA_ROOT/library"
 ```
 
-- 首次流程顺序为 `setup → models → export → check → smoke → full → init → report`。`all` 和 `resume` 仅在显式加 `--publish` 时发布正式库。已有环境和权重、仅需准备 UDA 首次清单时用 `all --from export --to check`。**单独运行 `export` 走旧版 MySQL 导出流程。**
+- 首次流程顺序为 `setup → models → export → check → smoke → full → init`。需要附加单条抽查时显式加 `--to report --query-id 成片ID`。`all` 和 `resume` 仅在显式加 `--publish` 时发布正式库。已有环境和权重、仅需准备 UDA 首次清单时用 `all --from export --to check`。**单独运行 `export` 走旧版 MySQL 导出流程。**
 - 原片默认通过 SDK 按 `file_pid` 读取。使用本地镜像时，给读取原片的命令加 `--local-media /mnt/video-root`，镜像内保留 COS Key 路径。若源桶对应的 `zos.buckets` 行已设置 `isPublic=true`，可用 `source-check --public-media` 单独验证公开读取，后续命令需继续指定相同方式。公开读取只接受配置桶的 Key 或允许列表中的无签名地址，失败不会自动切换身份。
 - 已有可用 ASR 时复用清单中的转写，缺少可用转写时从有声视频提取音频并本地转写。原片和转写正文均不应贴入公共日志。
 
@@ -190,11 +219,11 @@ bash tools/run_phase1.sh status
 |---|---|
 | 指定已完成的全量分区，日期替换为实际业务日 | `./tools/5090/uda.sh update --dt 20261223` |
 | 完整对账，仍复用可用特征 | `./tools/5090/uda.sh update --reconcile` |
-| 更新并为本批新增或特征变化的成片生成本地日报，同时发布库 | `./tools/5090/uda.sh daily --publish` |
+| 只更新并发布库，跳过本批评测 | `./tools/5090/uda.sh update --no-report` |
 | 本机提交，稍后补发 | `./tools/5090/uda.sh update --local-only` |
 | 补发本地已提交的版本 | `bash tools/run_phase1.sh publish` |
 
-当天需要日报时，直接用 `daily --publish` 代替该次 `update`。同一业务日的普通更新在成功后再次执行会复用已提交结果。`--reconcile` 扩大核对范围到全部已覆盖记录，不会改变日期配置。脚本不会自动安装定时任务，见[调度示例](phase1-daily-sync.md#调度示例)。
+已建库后，`update` 与 `daily` 默认评测本批新增及特征变化的成片并发布日报。同一业务日的普通更新在成功后再次执行会复用已提交结果。`--reconcile` 扩大核对范围到全部已覆盖记录，不会改变日期配置。脚本不会自动安装定时任务，见[调度示例](phase1-daily-sync.md#调度示例)。
 
 ## 历史回补
 
@@ -262,6 +291,8 @@ bash tools/run_phase1.sh status
 
 以下路径相对于 `XWSEM_DATA_ROOT`。先看 `status` 与本批命令退出码，首次建库、恢复或需要全库校验时运行 `.venv/bin/xwsem verify-library --library "$XWSEM_DATA_ROOT/library"`。
 
+UDA、MySQL 和 CSV 首次建库都使用[同一套向量配置](../configs/embedding.json)，后续增量和回补写入同一特征库。按 `library/latest.json` 的 `release` 路径打开发布清单，核对 `dtype` 为 `float16`，`dims` 中 `video` 和 `script` 各 256 维，其余八路各 128 维。十路合计 1536 维，每行纯向量占 3 KiB，另计模型、缓存、元数据和工作快照。
+
 | 检查项 | 文件或命令输出 |
 |---|---|
 | 当前素材数量、已覆盖区间、每日截止、回补和导入次数 | `bash tools/run_phase1.sh status`，进度保存在 `state/sync.json` |
@@ -273,15 +304,101 @@ bash tools/run_phase1.sh status
 
 完整目录、COS 读取顺序和校验规则见[特征库与消费协议](library.md)。
 
-### 单条成片评测
+### 查询已有向量库并发布重复度报告
 
-复用正式库中的向量做 CPU 评测。替换示例成片 ID，省略 `--query-id` 时取当前库第一条有效成片。
+从 5090 项目根目录运行 [evaluate.sh](../tools/5090/evaluate.sh)。读取已提交的 `library/` 向量和内容理解字段，使用 CPU 分块精确评分，无需 GPU、模型、原片和输入清单。将下方 ID 替换成已有的成片 ID。
 
 ```bash
-bash tools/run_phase1.sh report --query-id 956012340000000001
+cd /data/rd/dingqingguo01/algo-xwsem
+
+# 单条评测，默认保留本机报告并发布
+./tools/5090/evaluate.sh --query-id 956012340000000001
+
+# 多条同批查询。两个 ID 都从历史候选中排除
+./tools/5090/evaluate.sh --query-id 956012340000000001 --query-id 956012340000000002
+
+# 本地验证，不访问 COS
+./tools/5090/evaluate.sh --query-id 956012340000000001 --local-only
 ```
 
-终端会打印 `business_report.html` 所在路径。单条报告写到 `reports/dt=YYYYMMDD/check-<摘要>/`，只有执行 `report --query-id 956012340000000001 --publish` 时才单独上传到 DMP 的 `xwsem/reports/`。发布特征库不会自动发布报告。
+| 任务 | 待评范围和发布行为 |
+|---|---|
+| 首次建库 | 只建库。需要抽查时单独执行 `evaluate.sh` |
+| 已建库的 `update`、`daily`、`sync` | 自动评测新增或特征变化的成片并发布日报。仅元数据变化、删除或无变更时不生成空报告 |
+| CSV 追加、历史回补 | 默认只更新库。需要评测时在本次命令附加 `--with-report`。每个提交批次独立对照其余有效记录。回补时库中可能已有更新的素材 |
+| 手动评测 | 指定一个或多个 `--query-id`。同一索引、查询集合、评分和业务版本复用本地报告 |
+| 控制选项 | `--no-report` 跳过增量评测，`--local-only` 保留本机结果，`--cos-only` 只用 COS 回读，`--dry-run` 仅预估导入或回补 |
+
+每条待评成片与同一 `scope_id` 下全部可见历史成片比较，排除本批所有待评 ID 的全部版本。只统计有效、未删除、未撤权的成片。标准 UDA、MySQL、CSV 清单未提供授权域时使用空字符串，域内可跨所有已授权专辑。上游须保证这些专辑允许互查，独立权限范围分开配置数据根目录和 COS 前缀。此处不改变特征身份和缓存键。单独复评旧素材时以本次冻结的有效索引为准，创建日期不代表版本可见时间。
+
+**阅读报告**　打开终端输出的 `business_report.html`，点击素材查看全库、专辑内、跨专辑的对照表。综合、画面与内容、画面、脚本、创意、营销、叙事、表现和同一文件分别给出命中数、可比数与比例。高相似比例按该项达标 ID 数除以实际可比 ID 数计算，独立文件按内容摘要去重。分母为零时显示横线。全库独立去重，两个范围的文件数不能直接相加。最高分、前五平均分均为评分，不代表重复比例。详情见[评测统计口径](phase1-evaluation.md)。
+
+### 查看模型摘要和教育属性
+
+已有 V2 特征时，直接执行上面的 `evaluate.sh --query-id` 命令即可生成新版报告并发布。评测沿用 10 通道、1536 维 FP16、原有权重和阈值。教育对比在排名确定后进行，无需重跑模型、重新提取向量或清理缓存。补传旧报告会保留旧格式。V1 缺少的字段不能通过评测补齐。
+
+1. 在 `business_report.html` 搜索素材 ID、摘要、学科或知识点。点击素材查看当前片和历史片的「模型摘要」，原文来自 `facts.jsonl` 的 `fields.general.summary`。缺失时显示「暂无模型摘要」。「业务总结」由评测规则生成，独立展示。
+2. 查看「教育内容对比」。优先取同一文件，否则用主模式排名第一的历史片。逐项核对产品形态、学段、年级、学科、知识点、教学方法、关键词。没有可比历史片时只展示本片信息。
+3. 可按「同知识点不同创意」「同教学方法不同案例」「同案例不同讲解」「同痛点不同解决方案」「跨学科创意复用」筛选。标签用于复核，可以重叠，不改变分数、排序、重复等级、数量和比例。详见[判定条件](phase1-evaluation.md#教育内容对比)。
+4. 交接选片表用 `business_summary.csv`。服务读取 `summary.csv` 的 `model_summary`、`reference_model_summary`、`education_labels` 和成组的本片值、历史值、状态列，例如 `subjects`、`reference_subjects`、`subjects_status`。两份 CSV、HTML 和技术明细随同一批次上传。
+
+### 从 COS 按批次或素材 ID 读取
+
+下列命令只读 DMP 报告索引，使用已配置的 COS 凭证。发布成功时记录终端返回的 `batch_id`、`report_id`、`manifest` 和 `prefix`。
+
+```bash
+# 最新一次成功发布的增量日报
+./tools/5090/evaluate.sh get
+
+# 指定批次
+read -rp '输入报告发布时返回的 batch_id ' batch
+./tools/5090/evaluate.sh get --batch-id "$batch"
+
+# 指定素材。显式授权域的库另加 --scope-id 授权域ID
+./tools/5090/evaluate.sh get --asset-id 956012340000000001
+
+# 查看该素材全部评分维度及参考素材，只读取对应的明细行
+./tools/5090/evaluate.sh get --asset-id 956012340000000001 --detail
+```
+
+默认根目录为 `cos://zyb-toufang-dmp-1253445850/xwsem/reports/`。返回路径均相对该目录。应用服务可通过私有 COS GET 直接读取，业务 ID 保持字符串。
+
+| 相对路径 | 用途 |
+|---|---|
+| `latest.json` | 最新日报，手动评测、回补和 CSV 不推进。沿 `previous_release` 可追溯前序日报 |
+| `by-batch/<batch_id>/latest.json` | 批次发布记录，含报告路径、校验摘要和批次统计 |
+| `assets/<asset_id>/latest.json` | 默认域的一条素材最近成功发布的评测。查看 `items` 中的版本、分范围指标、同文件命中和 Top K 参考素材 |
+| `assets/scopes/<scope_id>/<asset_id>/latest.json` | 非空授权域独立索引。含特殊字符的标识用 `get` 命令查询 |
+| `releases/dt=YYYYMMDD/<report_id>.json` | 不可变发布记录。日期沿用冻结分区，完整路径以返回值为准 |
+| `batches/dt=YYYYMMDD/<report_id>/` | 完整的技术 CSV、业务 CSV、HTML、`details.jsonl` 和 `manifest.json`。标定用 `pairs.jsonl` 仅保留本机 |
+
+**按批次读取**　先按 `manifest_sha256` 验证清单，再按 `checksums` 核验同目录的文件。跨批去重使用 `report_id`。
+
+**按素材读取**　默认返回主模式的分范围摘要。加 `--detail` 时，`items[].detail.scopes` 包含该版本各范围的完整指标。例如跨专辑脚本重复比例为 `items[].detail.scopes.cross_album.metrics.script.high_id_rate`。对接 COS 的服务也可以按 `items[].offset` 和 `length` 请求同目录 `details.jsonl` 的字节范围 `bytes=offset-(offset+length-1)`，并用 `items[].sha256` 校验原始字节（包含行尾换行符）。字节偏移从 0 起，物理行号 `line` 从 1 起。
+
+新版报告索引以 `education_version=1` 标识教育对比格式。该标识与内容理解 V2 的版本号独立。旧索引可能不含以下键，服务应按缺失处理。
+
+| 按素材查询的返回字段 | 内容 |
+|---|---|
+| `items[].general.summary`、`items[].general.product_type`、`items[].general.keywords` | 当前素材的模型摘要、产品形态、关键词 |
+| `items[].education`、`items[].education_labels` | 当前素材的五个教育字段、与选中历史片的教育重复类型候选 |
+| `items[].reference` | 选中历史片的 `history`、`general`、`education` 和 `education_comparison`。无对照时为 null |
+| `items[].reference.education_comparison.knowledge_points` | `status` 取 `same`、`partial`、`different`、`unknown`，`shared` 给出共有知识点 |
+| `items[].detail.matches.overall[]` | 加 `--detail` 后可读每条综合候选的 `fields.general.summary`、`fields.education`、`education_comparison` 和 `education_labels`。无口播模式查看 `visual_context` |
+
+查询入口表示最近评测结果，素材删除、撤权或版本更新后，应再按当前业务权限及有效版本过滤。按行读取只节省传输量。素材索引含历史摘要与属性，明细文件包含整批素材，读取权限只授予有权读取相应内容的服务。
+
+### 单独补传报告
+
+报告在特征库提交后发布。私有写入并按配置回读校验，先传不可变文件与清单，再更新素材、批次和日报入口。素材指针逐个推进，批次入口在全部素材索引成功后更新。若报告上传失败，已提交的特征库和同步进度保留。按日志给出的目录补传，目录中须有 `manifest.json` 和其余四个文件。无需重新执行导入、回补或推理。
+
+```bash
+# 手动报告目录为 reports/dt=YYYYMMDD/check-<摘要>，增量报告为状态中 reports 指向目录下的 history/
+read -rp '输入本机报告目录绝对路径 ' report_dir
+./tools/5090/evaluate.sh publish --report "$report_dir"
+```
+
+对同一批次重复补传会校验已有文件。较旧的评测不会覆盖更新的查询入口。没有当日新增评测时，`reports/latest.json` 保持原值。首次成功发布日报之前该对象不存在。
 
 ## 续跑与故障处理
 
@@ -393,5 +510,5 @@ xwsem doctor
 ```bash
 # 后续每次接收内网机 export-daily 生成的增量清单
 read -rp '本次导出批次 ID ' batch
-./tools/5090/mysql.sh sync --batch "$batch" --publish --no-report
+./tools/5090/mysql.sh sync --batch "$batch"
 ```

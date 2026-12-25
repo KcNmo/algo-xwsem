@@ -9,10 +9,11 @@ import numpy as np
 
 from .features.identity import business_key, clean, valid_sha
 from .features.spec import check, dimensions, validate_output
-from .features.version import ids, specialty_id, versions
+from .features.version import base_schema, ids, specialty_id, versions
 from .media import object_key
-from .records import DIMS, digest, encode, sha
+from .records import DIMS, digest, encode, saved_input, script_text, sha, transcript_input
 from .storage import cos_client, settings, upload_checked
+from .understanding.validator import SCHEMAS
 
 JSON_FILES = ["metadata.jsonl", "facts.jsonl", "failures.jsonl"]
 
@@ -70,10 +71,19 @@ def write_part(folder, version, results, dims=DIMS):
 
 
 def check_features(batch, seen, meta, facts):
-    task = batch["feature_spec"].get("task", {"engine": "base"})
+    task = batch["feature_spec"].get("task", {"engine": "base", "schema_version": base_schema(batch)})
     for item in facts:
         if task["engine"] != "embedding":
             validate_output(task, item["fields"])
+        if task["engine"] == "base" and task["schema_version"] == 2:
+            if "asr_segments" not in item:
+                raise ValueError("缺少口播分句字段")
+            segments = item["asr_segments"]
+            if segments is not None:
+                parsed = transcript_input(dict(kind="finished", asr_status=1, asr_result=segments), item["duration_s"])
+                if (item["asr_origin"] != "xwmis" or not isinstance(parsed, list)
+                        or parsed != segments or script_text(parsed) != item["script"]):
+                    raise ValueError("口播分句与正文或时长不符")
     for row in meta:
         key = business_key(row)
         cid = row["content_id"]
@@ -82,8 +92,8 @@ def check_features(batch, seen, meta, facts):
         seen.add(key)
         item = facts[row["pos"]]
         if batch["feature_group"] == "base":
-            text = item["script"] if item["asr_origin"] == "xwmis" else ""
-            uid, fid = ids(batch, row, cid, text)
+            inputs = saved_input(item, timed=task["schema_version"] >= 2)
+            uid, fid = ids(batch, row, cid, inputs)
             if uid != item["understanding_id"]:
                 raise ValueError("理解输入摘要不匹配")
         else:
@@ -151,8 +161,11 @@ def check_layout(batch):
             if (task["feature_group"] != group or task["schema_version"] != schema
                     or batch["dims"] != dimensions(task)):
                 raise ValueError("专项结构与声明不符")
-        elif schema != 1:
-            raise ValueError("基础结构版本不兼容")
+        else:
+            understanding = spec.get("understanding")
+            if schema not in SCHEMAS or (isinstance(understanding, dict)
+                    and understanding.get("schema_version", 1) != schema):
+                raise ValueError("基础结构版本不兼容")
     else:
         raise ValueError("未知快照格式")
     if group == "base" and (batch.get("dims") != DIMS or

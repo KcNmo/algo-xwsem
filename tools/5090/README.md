@@ -27,3 +27,18 @@ export XWSEM_DATA_ROOT="${XWSEM_DATA_ROOT:-/data/xwsem}"
 - CSV 首次建库和追加使用相同命令。先用 `--dry-run` 核对数量，去掉后正式执行。CSV 不推进每日截止或覆盖整天。需要每日同步时，在原目录执行 `./tools/5090/uda.sh` 或 `./tools/5090/mysql.sh`，详见[首次接入说明](../../docs/phase1-csv-import.md)。
 - 历史回补需要已建库。重复执行 `backfill --days 15` 会继续向前推进。
 - `update`、`backfill` 和 CSV 正式导入默认发布到 DMP。加 `--local-only` 只提交到本机。三个入口调用同一个 [run_phase1.sh](../run_phase1.sh)，共用特征库、缓存、任务锁和日志。中断后按原来源、原参数重试。
+
+## 评测和报告查询
+
+首次建库只生成特征。已建库后 `update`、`daily` 和 `sync` 默认评测新增、特征变化的成片，发布特征库和日报。`--no-report` 跳过评测，`--local-only` 只写本机。CSV 追加及回补用 `--with-report` 开启。全库限于同一授权域，整批待评 ID 不进入历史候选。
+
+```bash
+./tools/5090/evaluate.sh --query-id 101 --query-id 102
+./tools/5090/evaluate.sh get --asset-id 101
+./tools/5090/evaluate.sh get --asset-id 101 --detail
+./tools/5090/evaluate.sh get --batch-id "$batch"
+./tools/5090/evaluate.sh get
+./tools/5090/evaluate.sh publish --report "$report_dir"
+```
+
+将 ID、发布回执的 `batch_id` 和本机报告目录替换为实际值。详见[查询已有向量库并发布重复度报告](../../docs/phase1-tencent-cloud-5090.md#查询已有向量库并发布重复度报告)。

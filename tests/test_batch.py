@@ -62,7 +62,7 @@ class Fake:
         x, _ = models.prepare_frames(frames, 64, seconds)
         assert x.shape == (2, 64, 96, 3)
         if role == "vl":
-            return snapshot.read(ROOT / "docs/examples/understanding_v1.json"), [450]
+            return snapshot.read(ROOT / "docs/examples/understanding_v2.json"), [450]
         return {k: models.short_vector(np.ones(2048), records.DIMS[k]) for k in ["video", *payload]}
 
 

@@ -23,7 +23,7 @@ def run(args):
         cfg = snapshot.read(args.config)
         source = media.Media(args.local_media, cfg["max_file_bytes"]) if args.local_media else None
         return sync(root, path, cfg, cache=args.cache, source=source, recheck=args.recheck_media,
-                    compare_daily=args.compare_daily, evaluate_changes=not args.no_report,
+                    evaluate_changes=not args.no_report,
                     stage_prefix=args.stage_prefix, publish_prefix=args.publish_prefix)
 
 
@@ -38,7 +38,6 @@ def main(argv=None):
     parser.add_argument("--stage-prefix")
     parser.add_argument("--publish-prefix")
     parser.add_argument("--no-report", action="store_true")
-    parser.add_argument("--compare-daily", action="store_true")
     parser.add_argument("--reconcile", action="store_true")
     parser.add_argument("--recheck-media", action="store_true")
     parser.add_argument("--overlap-s", type=int, default=300)

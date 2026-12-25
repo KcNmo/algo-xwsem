@@ -1,7 +1,6 @@
 """整片与口播不展示原文。其余对照行保留同一对素材的字段证据。"""
-import numpy as np
-
 from ...embedding.builder import build
+from ..education import channel_score
 
 # 复用各路标定曲线。单路只作原因说明，不重复计入综合分。
 DIMENSIONS = (
@@ -23,12 +22,10 @@ def compare(fields, ref, rules):
     thresholds = rules["thresholds"]
     rows = []
     for key, name, group in DIMENSIONS:
-        value = ref["cosine"][key]
-        if value is None:
+        score = channel_score(ref, rules, key)
+        if score is None:
             status = "unknown"
         else:
-            x, y = zip(*rules["calibration"][key])
-            score = np.interp(value, x, y) * 100
             status = ("similar" if score >= thresholds[group] else
                       "different" if score < thresholds["low"] else "mixed")
         rows.append(dict(key=key, name=name, status=status, current=current.get(key), old=history.get(key)))

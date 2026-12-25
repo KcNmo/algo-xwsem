@@ -1,22 +1,25 @@
 """沿用技术报告的主模式和未舍入分级。建议与重复程度分开。"""
+from ..education import CASE_ALIAS, NEW_TYPES, explain, reference
 
 LEVELS = {"exact": "完全重复", "high": "高度重复", "partial": "部分重复",
           "low": "相似度较低", "unknown": "信息不足"}
 ACTIONS = ("test", "variant", "special", "revise", "skip", "review")
 TYPES = ("同脚本重拍候选", "同创意衍生候选", "同模板候选", "同案例不同话术候选",
-         "同卖点不同创意候选", "转化策略变化候选")
+         "同卖点不同创意候选", "转化策略变化候选", *NEW_TYPES)
 
 
 def decide(item, rules, config):
     mode = item["primary_mode"]
     stats = item["metrics"][mode]
+    match = reference(item)
     if item["metrics"]["same_file"]["high_ids"]:
-        return "exact", "skip", ["完全重复"], item["matches"]["same_file"][0]
+        return "exact", "skip", ["完全重复"], match
     if not stats["evaluated_ids"]:
         return "unknown", "review", ["暂无法判断"], None
 
     # 只读与主结论对应的最佳版本。绝不拼接不同分项的最佳历史片。
-    match = item["matches"][mode][0]
+    # 旧技术报告也可仅靠已保存的字段、余弦和规则重建对比。
+    explain(item["query_fields"], match, rules)
     labels = match["labels"]
     if stats["high_ids"]:
         level = "high"
@@ -24,7 +27,9 @@ def decide(item, rules, config):
         level = "partial"
     else:
         level = "low"
-    types = [config["labels"][k] for k in TYPES if k in labels]
+    case_alias = CASE_ALIAS in match["education_labels"]
+    types = [config["labels"][CASE_ALIAS if case_alias and k == "同案例不同话术候选" else k]
+             for k in TYPES if k in labels]
     if level == "high":
         types.insert(0, "高度重复")
     if not types:

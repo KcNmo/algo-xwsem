@@ -11,7 +11,7 @@ dist/
 *.pem
 *.key
 *.log
-# Keep credentials on each host. Only the example configurations are tracked.
+# Keep private overrides on each host. Shared defaults live in configs/defaults/.
 /configs/export.json
 /configs/storage.json
 /configs/*.local.json

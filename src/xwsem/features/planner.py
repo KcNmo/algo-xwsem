@@ -8,7 +8,7 @@ import re
 import tempfile
 
 from ..finished_range import FinishedRange
-from ..records import encode, inspect, rows, script, sha
+from ..records import encode, inspect, rows, saved_input, sha, transcript_input
 from .identity import business_key, clean, dependency, valid_sha
 from .reader import open_store
 from .version import ids
@@ -24,7 +24,7 @@ MODES = {
 @dataclass
 class Item:
     row: dict
-    inputs: dict | str | None
+    inputs: dict | str | list | None
     state: str
     action: str
     reuse_key: tuple | None = None
@@ -101,7 +101,7 @@ class Job:
             if self.is_base:
                 reuse = self.desc["feature_spec"].get("understanding", {})
                 allow = not isinstance(reuse, dict) or reuse.get("reuse_asr", True)
-                inputs = (facts["script"] if allow and facts["asr_origin"] == "xwmis" else "")
+                inputs = saved_input(facts, timed=self.desc["schema_version"] >= 2) if allow else ""
             else:
                 inputs = dependency(facts, self.paths)
             yield row, inputs
@@ -222,7 +222,7 @@ def unchanged_feature(manifest, previous, row):
             or int(row.get("file_size") or 0) <= 0 or row["file_size"] != previous.get("file_size")
             or row.get("content_id", previous["content_id"]) != previous["content_id"]):
         return False
-    text = ""
+    inputs = ""
     if previous["_audio"] and manifest["feature_spec"]["understanding"]["reuse_asr"]:
-        text = script(row, previous["_seconds"])
-    return ids(manifest, row, previous["content_id"], text)[1] == previous["feature_id"]
+        inputs = transcript_input(row, previous["_seconds"], timed=manifest.get("schema_version", 1) >= 2)
+    return ids(manifest, row, previous["content_id"], inputs)[1] == previous["feature_id"]

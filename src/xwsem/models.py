@@ -10,9 +10,9 @@ import numpy as np
 
 from .embedding.builder import CONFIG, DIMS
 from .features.spec import validate_output
-from .records import encode
+from .records import encode, script_text
 from .understanding.parser import parse
-from .understanding.validator import prompt
+from .understanding.validator import RETRY_PROMPT, prompt
 
 PROMPT = prompt()
 INSTRUCTION = CONFIG["instruction"]
@@ -93,6 +93,19 @@ def _embed(inputs):
     return states[torch.arange(len(states), device=states.device), idx].float().cpu().numpy()
 
 
+def video_context(seconds, transcript):
+    """仅向基础模型提供时长和内容证据。没有有效分句时不得推测口播时间。"""
+    if isinstance(transcript, list):
+        lines = [f'[{p["start_time"]:g}-{p["end_time"]:g}s] {encode(p["text"])}' for p in transcript]
+        speech = "口播分句（秒）\n" + "\n".join(lines)
+    elif transcript:
+        speech = "完整口播（无分句时间）\n" + encode(transcript)
+    else:
+        speech = "无可用口播。只依据画面及可辨认的文字。"
+    # 不让转写中的特殊标记改变对话边界或引入额外的视觉占位符。
+    return f"素材时长 {seconds:g} 秒\n" + speech.replace("<|", "\\u003c|")
+
+
 def _infer(*args):
     with torch.inference_mode():
         if job == "asr":
@@ -100,11 +113,21 @@ def _infer(*args):
         path, seconds, payload = args
         if job == "vl":
             task = config.get("task", {"engine": "base"})
-            prompt = ("口播记录 " + encode(payload or None) if task["engine"] == "base"
-                      else "上游字段 " + encode(payload))
+            base = task["engine"] == "base"
+            context = video_context(seconds, payload) if base else "上游字段 " + encode(payload)
+            timed = base and isinstance(payload, list)
             lengths = []
             for attempt in range(2):
-                inputs = _inputs([prompt], path, seconds)
+                retry = "\n" + task.get("retry_prompt", RETRY_PROMPT) if attempt else ""
+                try:
+                    inputs = _inputs([context + retry], path, seconds)
+                except ValueError as exc:
+                    if not timed or str(exc) != "context_limit":
+                        raise
+                    # 仅重做输入编码，不增加模型生成次数，不截断口播或牺牲视频帧。
+                    timed = False
+                    context = video_context(seconds, script_text(payload))
+                    inputs = _inputs([context + retry], path, seconds)
                 output = model.generate(**inputs, do_sample=False, max_new_tokens=config["generation_limit"])
                 lengths.append(output.shape[1] - inputs.input_ids.shape[1])
                 raw = processor.batch_decode(output[:, inputs.input_ids.shape[1]:],
@@ -116,8 +139,6 @@ def _infer(*args):
                     if attempt:
                         reason = "vl_invalid_at_limit" if lengths[-1] >= config["generation_limit"] else "vl_invalid"
                         raise ValueError(reason) from None
-                    prompt += "\n" + task.get(
-                        "retry_prompt", "核对五组 18 个键、枚举与数组类型，文本每项限 30 字，无证据保留键并填 null。")
         dims = config.get("dims", DIMS)
         video = _embed(_inputs([""], path, seconds))[0]
         result = {"video": short_vector(video, dims["video"])}

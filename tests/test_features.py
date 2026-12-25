@@ -17,7 +17,7 @@ from xwsem.evaluation.report import evaluate
 from xwsem.features.planner import Job
 from xwsem.features.reader import FeatureReader, Store, lines
 from xwsem.features.spec import configure, validate_output
-from xwsem.features.version import feature_spec
+from xwsem.features.version import descriptor, feature_spec, ids
 from xwsem.resources import ROOT
 from xwsem.understanding.parser import parse
 
@@ -45,7 +45,7 @@ class FeatureTest(unittest.TestCase):
             folder.mkdir()
             (folder / "m.safetensors").write_text(role)
             self.cfg["models"][role] = str(folder)
-        self.fields = snapshot.read(ROOT / "docs/examples/understanding_v1.json")
+        self.fields = snapshot.read(ROOT / "docs/examples/understanding_v2.json")
         self.downloads = []
         self.calls = []
         self.content = {}
@@ -197,6 +197,33 @@ class FeatureTest(unittest.TestCase):
         reader = FeatureReader({"base": changed, "fixture": updated}, {"fixture": Store(new).version})
         self.assertEqual(reader.get(7, 1, 1)["fixture"], {"status": "stale"})
 
+    def test_education_input_and_timed_asr_survive_base_reuse(self):
+        segments = [dict(start_time=0., end_time=1., text="讲解"), dict(start_time=1., end_time=2., text="应用题")]
+        self.write(asset(1, asr_status=1, asr_result=segments))
+        with patch("xwsem.media.probe", return_value=dict(seconds=2., audio=True)):
+            base = self.execute("timed")
+        self.assertEqual(self.calls[0], ("vl", segments))
+        self.assertEqual(self.calls[1][1]["script"], "讲解 应用题")
+        store = Store(base)
+        self.assertEqual(store.manifest["schema_version"], 2)
+        key, = store.index
+        facts = store.facts(key)
+        self.assertEqual(facts["asr_segments"], segments)
+        self.assertEqual(facts["script"], "讲解 应用题")
+        bad = dict(facts, script="不匹配")
+        with self.assertRaisesRegex(ValueError, "口播分句"):
+            snapshot.check_features(store.manifest, set(), [store.row(key)], [bad])
+        self.downloads.clear()
+        self.calls.clear()
+        report, opts = self.plan(base, "base", base)
+        self.assertEqual(report["states"], {"ready": 1})
+        self.execute("copied", path=base, **opts)
+        self.assertFalse(self.downloads or self.calls)
+        task = dict(VL, inputs=["fields.education.subjects", "fields.general.summary"])
+        self.execute("edu", task, base)
+        self.assertEqual(self.calls[0][1]["fields.education.subjects"], ["数学"])
+        self.assertEqual(self.calls[0][1]["fields.general.summary"], self.fields["general"]["summary"])
+
     def test_replacement_and_original_byte_check(self):
         base = self.execute("base")
         group = self.execute("group", VL, base)
@@ -307,6 +334,34 @@ class FeatureTest(unittest.TestCase):
             cli.main()
         with self.assertRaises(FileExistsError), patch.object(sys, "argv", argv):
             cli.main()
+
+    def test_v1_base_is_readable_and_must_not_mix_with_v2(self):
+        current = Store(self.execute("base-v2"))
+        legacy = self.root / "base-v1"
+        legacy.mkdir()
+        spec = deepcopy(current.manifest["feature_spec"])
+        spec["understanding"] = dict(revision="vl-asr-v1", reuse_asr=True,
+                                     schema=snapshot.read(ROOT / "schemas/understanding_v1.json"))
+        desc = descriptor(dict(feature_group="base", engine="base", schema_version=1), spec)
+        base = dict(desc, input_sha=current.manifest["input_sha"], input_rows=2, part_rows=2, format_version=2)
+        results = []
+        for key in current.index:
+            row, result = current.row(key), current.result(key)
+            uid, fid = ids(desc, row, row["content_id"], "")
+            facts = dict(result["facts"], understanding_id=uid,
+                         fields=snapshot.read(ROOT / "docs/examples/understanding_v1.json"))
+            facts.pop("asr_segments")
+            results.append((row, dict(result, facts=facts, feature_id=fid)))
+        part = legacy / "part-000000"
+        snapshot.write_part(part, records.digest(base), results)
+        snapshot.save(legacy / "manifest.json", dict(base, version=records.digest(base),
+                                                    parts=[records.sha(part / "manifest.json")]))
+        self.assertEqual(snapshot.verify(legacy)["rows"], 2)
+        report, _ = self.plan(legacy, "base", legacy)
+        self.assertEqual(report["states"], {"stale": 2})
+        evaluate(legacy, legacy, self.root / "old-report", selected=["1"])
+        with self.assertRaisesRegex(ValueError, "understanding_version"):
+            evaluate(legacy, current.root, self.root / "mixed-report", selected=["1"])
 
     def test_read_old_snapshot_and_reuse_without_cache(self):
         work = self.execute("v2")

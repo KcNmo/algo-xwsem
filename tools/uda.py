@@ -83,7 +83,8 @@ def status(root):
         print("待续跑", encode(snapshot.read(pending)["request"]))
 
 
-def import_csv(root, cfg, inference, old, request, pending, *, dry_run, source, worker_class, publish_prefix):
+def import_csv(root, cfg, inference, old, request, pending, *, dry_run, source, worker_class, publish_prefix,
+               evaluate_changes):
     state = old.state if old else {}
     if old:
         if state["kind"] not in ("finished", "all") or selection(cfg) != state["selection"]:
@@ -120,15 +121,17 @@ def import_csv(root, cfg, inference, old, request, pending, *, dry_run, source, 
         snapshot.save(pending_file, dict(request=request, batch=path.stem))
     result = apply_batch(root / "library", old, path, inference, report, path.stem,
                          source=source, worker_class=worker_class, publish_prefix=publish_prefix,
-                         evaluate_changes=False)
+                         evaluate_changes=evaluate_changes)
     pending_file.unlink()
     return result
 
 
 def process(root, cfg, inference, *, dt=None, backfill=False, days=None, start_date=None, end_date=None,
             all_history=False, dry_run=False, reconcile=False, allow_shrink=False, source=None,
-            worker_class=None, publish_prefix=None, evaluate_changes=False, compare_daily=False, csv_request=None):
+            worker_class=None, publish_prefix=None, evaluate_changes=None, csv_request=None):
     library = root / "library"
+    if evaluate_changes is None:
+        evaluate_changes = not (backfill or csv_request)
     if not csv_request and not state_path(library).exists():
         raise ValueError("请先用 update 创建正式库或恢复同步状态")
     if allow_shrink and not dt:
@@ -161,7 +164,8 @@ def process(root, cfg, inference, *, dt=None, backfill=False, days=None, start_d
             pending = None
         if csv_request:
             return import_csv(root, cfg, inference, old, csv_request, pending, dry_run=dry_run,
-                              source=source, worker_class=worker_class, publish_prefix=publish_prefix)
+                              source=source, worker_class=worker_class, publish_prefix=publish_prefix,
+                              evaluate_changes=evaluate_changes)
         if pending and pending["request"].get("command") == "import":
             raise ValueError("有待续跑的 CSV 导入，请用 status 查看并重试原命令")
         dt = dt or (pending["request"]["dt"] if pending else yesterday())
@@ -212,8 +216,7 @@ def process(root, cfg, inference, *, dt=None, backfill=False, days=None, start_d
                       flush=True)
                 result = apply_batch(library, old, path, inference, report, path.stem,
                                      source=source, worker_class=worker_class, publish_prefix=publish_prefix,
-                                     evaluate_changes=evaluate_changes and not backfill,
-                                     compare_daily=compare_daily, progress=progress)
+                                     evaluate_changes=evaluate_changes, progress=progress)
                 pending_file.unlink()
                 pending = None
                 print("已提交", path.stem, encode(result["stats"]), flush=True)
@@ -238,8 +241,10 @@ def main():
     parser.add_argument("--allow-shrink", action="store_true")
     parser.add_argument("--local-media", type=Path)
     parser.add_argument("--publish-prefix")
-    parser.add_argument("--no-report", action="store_true")
-    parser.add_argument("--compare-daily", action="store_true")
+    reports = parser.add_mutually_exclusive_group()
+    reports.add_argument("--no-report", dest="evaluate_changes", action="store_false")
+    reports.add_argument("--with-report", dest="evaluate_changes", action="store_true")
+    parser.set_defaults(evaluate_changes=None)
     args = parser.parse_args()
     request = None
     if args.command == "import":
@@ -258,7 +263,7 @@ def main():
     result = process(root, cfg, inference, dt=args.dt, backfill=args.command == "backfill", csv_request=request,
                      days=args.days, all_history=args.all_history, start_date=args.start_date, end_date=args.end_date,
                      dry_run=args.dry_run, reconcile=args.reconcile, allow_shrink=args.allow_shrink, source=source,
-                     publish_prefix=args.publish_prefix, evaluate_changes=not args.no_report, compare_daily=args.compare_daily)
+                     publish_prefix=args.publish_prefix, evaluate_changes=args.evaluate_changes)
     print(encode(result))
 
 

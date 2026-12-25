@@ -48,8 +48,15 @@ def validate_row(row, line_no):
     return row
 
 
-def script(row, seconds):
-    """保守复用 xwmis 的 []SentenceSegment。无版本证据的归档片重新转写。"""
+def script_text(value):
+    """保持口播向量和下游 script 字段为无时间标记的原始正文。"""
+    if isinstance(value, list):
+        return " ".join(part["text"] for part in value)
+    return value or ""
+
+
+def transcript_input(row, seconds, *, timed=True):
+    """返回已核验的分句、无时间的全文或空串。越界的时间可能来自旧片，仍需补转写。"""
     if row.get("asr_status") != 1 or row["kind"] == "archive":
         return ""
     if row.get("asr_source_md5") and row["asr_source_md5"] != row.get("file_md5"):
@@ -66,18 +73,41 @@ def script(row, seconds):
         if not isinstance(parts, list):
             return ""
         last = -1
-        words = []
+        segments, words = [], []
+        untimed = False
         for item in parts:
+            if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+                return ""
+            text = item["text"].strip()
+            if text:
+                words.append(text)
+            if timed and (item.get("start_time") is None or item.get("end_time") is None):
+                untimed = True
+                continue
             start, end = float(item["start_time"]), float(item["end_time"])
             if not (0 <= start < end <= seconds + 1 and start >= last and math.isfinite(end)):
                 return ""
-            if not isinstance(item["text"], str):
-                return ""
             last = start
-            words.append(item["text"].strip())
-        return " ".join(filter(bool, words))
+            if text:
+                segments.append(dict(start_time=start, end_time=end, text=text))
+        if timed and segments and not untimed:
+            return segments
+        return " ".join(words)
     except (KeyError, TypeError, ValueError, OverflowError):
         return ""
+
+
+def script(row, seconds):
+    return script_text(transcript_input(row, seconds))
+
+
+def saved_input(facts, *, timed):
+    """恢复当时传入缓存键的上游口播。模型补转写由视频内容与 ASR 版本确定。"""
+    if facts["asr_origin"] != "xwmis":
+        return ""
+    if timed and facts.get("asr_segments") is not None:
+        return facts["asr_segments"]
+    return facts["script"] or ""
 
 
 def inspect(path, *, dates=FinishedRange()):

@@ -41,7 +41,7 @@ def load_rules(path=DEFAULT_RULES):
 
 
 def version(rules):
-    return digest({"revision": "similarity-v1", "rules": rules})
+    return digest({"revision": "similarity-v2-history-scope", "rules": rules})
 
 
 def average(values, weights):

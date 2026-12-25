@@ -12,13 +12,13 @@
     features/base/<feature_version>/<part_id>/
       metadata.jsonl                              计算时业务映射
       facts.jsonl                                 内容理解、转写及来源
-      <通道>.npy                                  十路 FP16 向量
+      <通道>.npy                                  十路 FP16 向量，合计 1536 维
       manifest.json                               分片文件摘要、行数和版本
     catalog/<index_id>/current.jsonl              每个有效业务键一行
     catalog/<index_id>/manifest.json              目录摘要、引用分片、维度、算法版本和进度
     changes/dt=YYYYMMDD/<release_id>.jsonl        有效变化，允许空文件
     releases/dt=YYYYMMDD/<release_id>.json        本次发布及前序指针
-    schemas/*_v1.json                             消费协议
+    schemas/*.json                                消费协议
     latest.json                                   最新完整发布的入口
   exports/dt=YYYYMMDD/finished.jsonl              UDA 全量元数据，按源业务日保存
   exports/dt=YYYYMMDD/uda/                       当日差异或历史回补清单及摘要
@@ -26,7 +26,7 @@
   imports/<batch_id>.summary.json                手动批次摘要和校验值
   state/uda-pending.json                          UDA 或 CSV 未完成作业的参数与输入标识
   state/sync.json                                 本机成功进度，分机导出时回传
-  reports/dt=YYYYMMDD/                            本机报告，单条报告可单独发布
+  reports/dt=YYYYMMDD/                            本机报告，另发布至 COS 的 xwsem/reports/
   logs/dt=YYYYMMDD/                               按启动日记录
   weights/                                        模型权重及 revisions.json
   cache/                                          可复用的推理缓存
@@ -46,6 +46,8 @@
 [CSV 导入](phase1-csv-import.md)首次建库用 v1 的 `export` 发布模式，后续追加用 `incremental`。只导过 CSV 时，`progress.last_success_s` 和发布清单的 `cutoff_s` 都为 `0`，表示每日同步尚未开始。此时发布目录使用 `progress.csv.import_dt` 分区。首次导入的 `finished_coverage` 为空，清单中的成片按 `row_id` 单独维护。
 
 `progress.csv` 保存 `import_batches`、`last_import` 和 `import_dt`。旧版 UDA 库中的导入统计仍然可读。CSV 发布可以改变索引、发布 ID 和批次 ID，保留已有的每日截止、UDA 分区和覆盖区间。MySQL 库追加 CSV 时，`progress.mysql` 保留上次同步的批次和专辑列表，避免新专辑被误判为已扫描。下游按发布链消费。
+
+评测与特征库发布分别维护指针和重试。报告只查询同一授权域的有效历史，允许跨专辑。[报告文件和查询索引](phase1-tencent-cloud-5090.md#从-cos-按批次或素材-id-读取)不属于正式库的恢复依赖。
 
 ## 下游如何读取
 
@@ -67,13 +69,13 @@
 
 `metadata.jsonl` 是分片生成时的记录，可能包含已失效行，也可能缺少后来的业务属性。查询及建索引只信任当前有效目录。共享底层分片的服务必须具备完整授权域的读取权限。撤权时及时更新下游授权与缓存，按保留规则处理历史对象。不能将过滤后的索引当作 COS 访问控制。
 
-结构定义见 [metadata](../schemas/metadata_v1.json)、[facts](../schemas/facts_v1.json)、[catalog](../schemas/catalog_v1.json)、[changes](../schemas/changes_v1.json)、[release](../schemas/release_v1.json) 和 [understanding](../schemas/understanding_v1.json)。解析 JSON Schema 时从同一目录解析相对引用。
+结构定义见 [metadata](../schemas/metadata_v1.json)、[facts](../schemas/facts_v2.json)、[catalog](../schemas/catalog_v1.json)、[changes](../schemas/changes_v1.json)、[release](../schemas/release_v1.json) 和 [understanding](../schemas/understanding_v2.json)。[内容理解 V2](understanding-v2.md) 使用 `facts_v2.json` 和 `understanding_v2.json`，旧版使用对应的 v1 文件。按每次发布的 `schemas` 取文件并校验，不要从发布协议的 `schema_version=1` 推断内容理解版本。解析 JSON Schema 时从同一目录解析相对引用。
 
 ## 一致性、迁移与恢复
 
 同一 COS 前缀只配置一台写入机。本地加锁，发布前后核对远端前序版本。先写私有不可变对象并回读，再更新唯一可变对象 `latest.json`。全部回读成功后才更新本地发布指针和进度。若指针写入后应答丢失，重试原批次即可核验同一版本。远端已前进到另一条发布链时拒绝覆盖。COS 首次读取最新指针需要能识别对象不存在，其他错误会中止发布。
 
-旧版 `work/base` 可继续只读使用。迁移到新目录时仅用 CPU 读取当前有效行，保留业务版本、内容与特征 ID、同步批次和截止时间。旧目录不变，新目录从独立发布链开始。旧的 COS 前缀也保留原状。先暂停旧写入任务，再执行以下操作。
+下方目录迁移仅适用于向量维度与[当前配置](../configs/embedding.json)一致的旧版 `work/base`，不会转换向量维度。迁移到新目录时仅用 CPU 读取当前有效行，保留业务版本、内容与特征 ID、同步批次和截止时间。旧目录不变，新目录从独立发布链开始。旧的 COS 前缀也保留原状。先暂停旧写入任务，再执行以下操作。
 
 ```bash
 cd /data/rd/dingqingguo01/algo-xwsem

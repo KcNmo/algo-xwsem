@@ -12,7 +12,7 @@ from ..layout import state_path
 from ..records import digest, encode, sha
 from .identity import business_key, valid_sha
 from .reader import Store, lines
-from .version import feature_version
+from .version import base_schema, feature_version
 
 
 def is_library(root):
@@ -35,7 +35,7 @@ def base_spec(m):
     if (m.get("feature_group", "base") != "base" or m.get("simulation")
             or m.get("selected_only") or "understanding" not in m["feature_spec"]):
         raise ValueError("素材库只支持正式 base 快照")
-    return dict(feature_group="base", schema_version=1, feature_version=feature_version(m),
+    return dict(feature_group="base", schema_version=base_schema(m), feature_version=feature_version(m),
                 **{k: m[k] for k in ("feature_spec", "dims", "understanding_version", "embedding_version")})
 
 

@@ -1,0 +1,375 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "玄武广告内容理解 v2",
+  "$defs": {
+    "text": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 180,
+      "pattern": "\\S"
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "marketing",
+    "creative",
+    "narrative",
+    "presentation",
+    "conversion",
+    "general",
+    "education"
+  ],
+  "properties": {
+    "marketing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "audience",
+        "pain",
+        "product",
+        "feature",
+        "benefit"
+      ],
+      "properties": {
+        "audience": {
+          "$ref": "#/$defs/text"
+        },
+        "pain": {
+          "$ref": "#/$defs/text"
+        },
+        "product": {
+          "$ref": "#/$defs/text"
+        },
+        "feature": {
+          "$ref": "#/$defs/text"
+        },
+        "benefit": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "creative": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "creative_idea",
+        "mechanism",
+        "proof_method",
+        "proof_case"
+      ],
+      "properties": {
+        "creative_idea": {
+          "$ref": "#/$defs/text"
+        },
+        "mechanism": {
+          "$ref": "#/$defs/text"
+        },
+        "proof_method": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "现场演示",
+              "效果对比",
+              "数据证明",
+              "用户证言",
+              "专家背书",
+              "案例讲解",
+              "原理说明",
+              "资质展示",
+              "其他"
+            ]
+          }
+        },
+        "proof_case": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "narrative": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hook_type",
+        "hook_content",
+        "story_structure"
+      ],
+      "properties": {
+        "hook_type": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "亲子冲突",
+              "制造悬念",
+              "提问",
+              "利益前置",
+              "痛点直击",
+              "挑战",
+              "反常识",
+              "效果展示",
+              "身份代入",
+              "其他"
+            ]
+          }
+        },
+        "hook_content": {
+          "$ref": "#/$defs/text"
+        },
+        "story_structure": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 90,
+            "pattern": "\\S"
+          }
+        }
+      }
+    },
+    "presentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "creative_format",
+        "persona",
+        "setting",
+        "visual_style"
+      ],
+      "properties": {
+        "creative_format": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "真人口播",
+              "情景短剧",
+              "亲子情景短剧",
+              "教学演示",
+              "产品演示",
+              "访谈",
+              "用户分享",
+              "动画",
+              "录屏",
+              "混剪",
+              "数字人",
+              "其他"
+            ]
+          }
+        },
+        "persona": {
+          "$ref": "#/$defs/text"
+        },
+        "setting": {
+          "$ref": "#/$defs/text"
+        },
+        "visual_style": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "conversion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cta",
+        "offer"
+      ],
+      "properties": {
+        "cta": {
+          "$ref": "#/$defs/text"
+        },
+        "offer": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "general": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "summary",
+        "keywords",
+        "product_type"
+      ],
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/text"
+        },
+        "keywords": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36,
+            "pattern": "\\S"
+          }
+        },
+        "product_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "education": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "education_stage",
+        "grades",
+        "subjects",
+        "knowledge_points",
+        "teaching_methods"
+      ],
+      "properties": {
+        "education_stage": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "学前",
+              "小学",
+              "初中",
+              "高中",
+              "中职",
+              "高等教育",
+              "职业教育",
+              "成人教育",
+              "其他"
+            ]
+          }
+        },
+        "grades": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "一年级",
+              "二年级",
+              "三年级",
+              "四年级",
+              "五年级",
+              "六年级",
+              "初一",
+              "初二",
+              "初三",
+              "高一",
+              "高二",
+              "高三"
+            ]
+          }
+        },
+        "subjects": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "语文",
+              "数学",
+              "英语",
+              "物理",
+              "化学",
+              "生物",
+              "历史",
+              "地理",
+              "政治",
+              "道德与法治",
+              "科学",
+              "信息技术",
+              "编程",
+              "艺术",
+              "体育",
+              "其他"
+            ]
+          }
+        },
+        "knowledge_points": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36,
+            "pattern": "\\S"
+          }
+        },
+        "teaching_methods": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36,
+            "pattern": "\\S"
+          }
+        }
+      }
+    }
+  }
+}

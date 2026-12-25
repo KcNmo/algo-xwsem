@@ -359,7 +359,8 @@ def export_changes(cur, args, kinds, ids, size, window, state):
 
 def arguments(argv, review):
     cli = argparse.ArgumentParser(description="导出历史媒体审核记录" if review else __doc__)
-    cli.add_argument("--config", type=Path, default=CONFIG, help="优先读取 configs/export.json，缺省使用 configs/export.defaults.json")
+    cli.add_argument("--config", type=Path, default=CONFIG,
+                     help="未指定时依次读取 XWSEM_EXPORT_CONFIG、configs/export.json、configs/defaults/export.json")
     scope = cli.add_mutually_exclusive_group()
     scope.add_argument("--albums", nargs="+", type=int, help="有完整权限的专辑 ID，以空格分隔")
     scope.add_argument("--all-albums", action="store_true", help="当前数据源和配置范围内的全部有效专辑")

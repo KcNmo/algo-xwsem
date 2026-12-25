@@ -21,13 +21,15 @@ algo-xwsem/
   pyproject.toml                  Python 3.12，按内网导出、COS、GPU 分组依赖
   configs/inference.json          模型目录、GPU 分配、视频预算、分片大小
   configs/features/base.json      默认任务和算法修订号
-  configs/storage.example.json    COS 和 ZOS 默认值，本地覆盖文件为 configs/storage.json
-  configs/export.defaults.json    创建日期、导出范围、分页、超时及进度间隔
+  configs/defaults/export.json   创建日期、导出范围、分页、超时及进度间隔
+  configs/defaults/storage.json  COS、DMP 和 ZOS 默认配置
   configs/embedding.json          十路维度和文本输入映射
   configs/similarity.json         标定、分组、权重与阈值
   configs/business.json           业务报告标题、分页、类型与建议文案
-  prompts/understanding_v1.txt    视频理解提示词
-  schemas/understanding_v1.json   结构化输出与枚举
+  prompts/understanding_v2.txt    通用广告理解提示词
+  prompts/education_v1.txt        教育行业规则
+  prompts/retry_v2.txt            纠错提示词
+  schemas/understanding_v2.json   结构化输出与枚举
   tools/
     export_snapshot.py            检查只读连接、估算规模、按专辑导出视频清单
     daily_sync.py                 同机定时入口和冻结批次重试
@@ -54,7 +56,7 @@ algo-xwsem/
     test_features.py              专项、回填、独立版本和旧快照兼容
     test_sync.py                  每日变更、有效索引、报告、备份和整理
     test_export.py                导出、统计、分页与对账
-    test_understanding.py         五组字段与输入构造
+    test_understanding.py         七组字段与输入构造
     test_evaluation.py            跨块统计、时间隔离、消融与重评分
     test_qwen.py                  随机小型 Qwen3-VL 的 CPU 接口测试
 ```
@@ -70,7 +72,7 @@ algo-xwsem/
 | [音频身份](../../xwmis/models/video/finished_audio.go) 和 [转写触发](../../xwmis/service/asr/asr_trigger.go) | xwmis 维护独立音频。已有 `audio_source_md5` 时核对 `file_md5`，后者为空则按版本和路径计算回退身份。下载原片后直接抽音轨补 ASR，省去第二次 MP3 请求 |
 | [修复文件签名](../../xwmis/service/algorepair/frame.go) 和 [修复详情](../../xwmis/service/algorepair/detail.go) | 继承“文件身份与审核版本分离”的约定。下载后用内容 SHA-256 确认相同文件。修复中间步骤的 `stepId` 与正式成片 ID 分开，未入成片表的步骤不计成片 |
 | [algo-xwrepair 媒体访问](../../algo-xwrepair/src/media.py) 和 [COS 初始化](../../algo-xwrepair/src/service.py) | 沿用 SDK、HTTPS、临时令牌、对象 Key 检查。只接收配置桶内 Key，不接受任意外链、签名 URL、路径跳转。分块落盘，控制单文件大小 |
-| [提示词上下文](../../algo-xwrepair/ai/src/context/prompt.py)、[JSON 解析](../../algo-xwrepair/shared/model_json.py) | 不向模型暴露 URL、业务状态及来源结论。禁止重复字段，检查 18 个键、类型和多选枚举。模型返回无效结构时增加纠错提示重试一次 |
+| [提示词上下文](../../algo-xwrepair/ai/src/context/prompt.py)、[JSON 解析](../../algo-xwrepair/shared/model_json.py) | 不向模型暴露 URL、业务状态及来源结论。禁止重复字段，检查 26 个键、类型和多选枚举。模型返回无效结构时增加纠错提示重试一次 |
 | [转写服务](../../algo-xwrepair/ai/src/models/asr.py) 和 [RAG 分片装载](../../algo-xwrepair/src/knowledge/loader.py) | 转写链路含异步回调和 Redis。本期直接加载本地模型。沿用固定版本和分片校验思路，原片桶与输出桶单独配置。拒审样本不承担全量清单职责 |
 
 ### 2.2 清单和身份
@@ -85,7 +87,7 @@ algo-xwsem/
 |---|---|
 | 业务版本 | `(scope_id, kind, album_id, asset_id, version)`。重复即拒绝整张清单。一个文件可对应多行 |
 | `content_id` | 读取完整原片时计算 SHA-256。校验非空文件大小与合法 32 位 MD5。缺失 MD5 时仍可按实测内容归并，无法据此证明对象在导出前未被覆盖 |
-| `feature_id` | 对特征版本、授权域、专辑、内容摘要和可复用转写文本共同计算摘要。同一专辑内相同输入才共享推理。相同脚本不同画面不会合并。跨专辑独立计算 |
+| `feature_id` | 对特征版本、授权域、专辑、内容摘要和可复用转写输入（含有效分句时间）共同计算摘要。同一专辑内相同输入才共享推理。相同脚本不同画面不会合并。跨专辑独立计算 |
 | `understanding_version` | 模型摘要、Prompt、Schema、采样、输入预算和转写策略。`understanding_id` 还绑定授权域、专辑、内容摘要和实际复用的转写输入 |
 | `embedding_version` | Embedding 权重摘要、帧数、处理方式、维度和构造模板。`feature_id` 将其绑定到 `understanding_id` |
 | `evaluation_version` | 评分规则和算法修订号。只写入报告，修改阈值后无需执行 `run` |
@@ -109,7 +111,7 @@ algo-xwsem/
                              ↓                                 │
                       FFmpeg 生成同一份临时采样文件              │
                              ↓                                 │
-                      GPU 0～4 任一空闲进程生成五组 18 项信息           │
+                      GPU 0～4 任一空闲进程生成七组 26 项信息           │
                              ↓                                 │
                       GPU 5～6 任一空闲进程生成整片及文本向量      │
                              ↓                                 │
@@ -133,11 +135,11 @@ algo-xwsem/
 - 这是稳定性优先的起跑配置。实际可用显存、CPU 核数、磁盘与带宽仍需在租机检查。默认 16 个在途任务。FFmpeg 限制解码线程，模型通过路径共享 RGB 采样文件，队列内不传整段视频和显存张量。
 - 以 120 秒、竖版 9:16 视频为例，默认约 120 帧，每帧约 256 × 448，RGB 共约 41.3 MB。短片按实长采样，长片扩展采样间隔覆盖全片。视觉编码再从缓存里均匀取最多 64 帧，模型输入按偶数帧处理，关闭处理器二次抽帧。视频与音轨分别解码，两种视觉模型共用一次画面解码。
 
-### 3.2 五组字段与十路特征
+### 3.2 七组字段与十路特征
 
-[模型提示词](../prompts/understanding_v1.txt)与[输出约束](../schemas/understanding_v1.json)独立维护，三个多选枚举在启动时从 Schema 注入提示词。每个有效输入只请求一次视频理解，解析失败可纠错一次。ASR 原文单独存入 `facts.script`。详见[字段与计分规则](phase1-evaluation.md)。
+[通用提示词](../prompts/understanding_v2.txt)组合[教育规则](../prompts/education_v1.txt)，多选枚举在启动时从[输出约束](../schemas/understanding_v2.json)注入。每个有效输入只请求一次视频理解，解析失败可纠错一次。ASR 正文存入 `facts.script`，有效分句存入 `facts.asr_segments`。新增八个字段供结构化检索和专项任务读取。详见[V2 字段字典](understanding-v2.md)和[字段与计分规则](phase1-evaluation.md)。
 
-[向量构造配置](../configs/embedding.json)指定整片、口播各 512 维，创意、开场、叙事、痛点、解决方案、利益、案例、表现各 256 维。按[向量模型参考实现](https://github.com/QwenLM/Qwen3-VL-Embedding/blob/main/src/models/qwen3_vl_embedding.py)取得末个有效 token，先截维、按 FP32 做 L2 归一化，再写 FP16。每百万向量行约 6.144 GB，另计缓存、元数据、报告与临时媒体。
+[向量构造配置](../configs/embedding.json)指定整片、口播各 256 维，创意、开场、叙事、痛点、解决方案、利益、案例、表现各 128 维。按[向量模型参考实现](https://github.com/QwenLM/Qwen3-VL-Embedding/blob/main/src/models/qwen3_vl_embedding.py)取得末个有效 token，逐通道截维、按 FP32 做 L2 归一化，再写 FP16。十路合计 1536 维，每行 3072 字节，每百万向量行约 3.072 GB，另计缓存、元数据、报告与临时媒体。
 
 本地分层缓存先写已验证的理解 JSON，再写完整向量。向量阶段失败或仅修改 Embedding 配置时，使用相同 `--cache` 可省去相同输入的 ASR 和 VL 推理。受影响的任务依然需要读取视频校验内容和解码整片。若共享采样帧上限变化，理解版本也会变。推理实现发生语义变更时同步调整 [基础任务声明](../configs/features/base.json) 或 [版本模块](../src/xwsem/features/version.py) 的对应算法修订号。评分规则或分类逻辑变更时维护 `evaluation.scoring.version`。升级自旧九路格式请启用新工作目录，不要改名覆盖旧快照。
 
@@ -188,7 +190,7 @@ xwsem doctor
 - 权重统一保存在 `$XWSEM_DATA_ROOT/weights/`，默认目录为 `/data/xwsem/weights/`。`revisions.json` 按模型和下载源固定版本。ModelScope 下载后会在能读取 HF 文件清单时按清单筛选文件。只需下载一次，推理时各进程只读本地权重。
 - 如果 GPU 机无法联网，先在可下载权重的机器上准备模型，再将整个权重目录和其中的 `revisions.json` 复制到 GPU 机的同一数据目录，执行 `xwsem doctor`。
 - `doctor` 核对本地模型文件和每张卡的 BF16 小矩阵运算。它不实际加载三组大模型。第一批小样必须确认每个子进程启动日志、可用显存和三种模型输出。`doctor` 以及每次执行 `run` 都会重新读取模型文件计算摘要，有一次顺序磁盘读取的开销。
-- [storage.example.json](../configs/storage.example.json) 分别配置原片和输出桶。原片凭证使用 `XWSEM_COS_SECRET_ID`、`XWSEM_COS_SECRET_KEY`、`XWSEM_COS_TOKEN`。DMP 建议独立设置 `XWSEM_OUTPUT_SECRET_ID`、`XWSEM_OUTPUT_SECRET_KEY`、`XWSEM_OUTPUT_TOKEN`。也可通过 `XWSEM_STORAGE_CONFIG` 指定服务器私有配置，在 `cos` 和 `output` 下设置 `secretId`、`secretKey`、`token`。同一账户优先选环境变量整组，缺少专用输出凭证时才沿用原片账户。不同地域可用 `XWSEM_COS_REGION` 和 `XWSEM_OUTPUT_REGION` 分别覆盖。临时凭证到期后更新并重试。
+- [默认存储配置](../configs/defaults/storage.json) 分别配置原片和输出桶。原片凭证使用 `XWSEM_COS_SECRET_ID`、`XWSEM_COS_SECRET_KEY`、`XWSEM_COS_TOKEN`。DMP 建议独立设置 `XWSEM_OUTPUT_SECRET_ID`、`XWSEM_OUTPUT_SECRET_KEY`、`XWSEM_OUTPUT_TOKEN`。也可通过 `XWSEM_STORAGE_CONFIG` 指定服务器私有配置，在 `cos` 和 `output` 下设置 `secretId`、`secretKey`、`token`。同一账户优先选环境变量整组，缺少专用输出凭证时才沿用原片账户。不同地域可用 `XWSEM_COS_REGION` 和 `XWSEM_OUTPUT_REGION` 分别覆盖。临时凭证到期后更新并重试。
 - 已有历史清单时，运行 `bash tools/run_phase1.sh source-check` 验证单条原片。需要尝试免密读取时加 `--public-media`，底层命令使用 `XWSEM_COS_DOWNLOAD_MODE=public`。只有显式标为公开的原片桶可选此模式。公开地址受 `cos.origins` 限制，不跟随重定向，仍校验大小和有效 MD5。已有 ASR 从清单读取。存储凭证、读取方式和代理地址不参与模型特征版本。
 - 在 5090 按[执行手册](phase1-tencent-cloud-5090.md)运行 `bash tools/run_phase1.sh storage-check`。暂存与归档都通过 COS 私有写入，默认分别经 COS 与 ZOS 下载核对。ZOS 先看 DMP 专属 `addr`，再按集群变量选择边车或 `localProxy`。手动调用底层命令走边车时设置 `export ZYB_CLUSTER_TYPE=docker` 并确认套接字可用。只有直连 COS 时可显式设置 `export XWSEM_READBACK=cos`，该模式未验证 ZOS。暂存恢复仍使用 COS GET，仅对象不存在才视为未命中。
 - 若只有本地镜像，给 `run` 增加 `--local-media /mnt/video-root`，目录下保持与 COS Key 相同的路径，省略 `--stage-prefix` 可完全本地运行。发布为独立操作。
@@ -239,10 +241,10 @@ work/full/
     manifest.json                     只有所有分片对账后才生成
     part-000000/
       metadata.jsonl                  每成功业务 ID 一行，含 pos、feature_id、missing
-      facts.jsonl                     每向量行一条，含完整口播、18 个字段、时长、来源及生成长度
-      video.npy  script.npy           各 [N, 512]
-      hook.npy story.npy pain.npy     各 [N, 256]
-      benefit.npy proof.npy creative_idea.npy solution.npy presentation.npy
+      facts.jsonl                     每向量行一条，含完整口播、可用分句、26 个字段、时长、来源及生成长度
+      video.npy  script.npy                               各 [N, 256]
+      creative_idea.npy hook.npy story.npy pain.npy       各 [N, 128]
+      solution.npy benefit.npy proof.npy presentation.npy 各 [N, 128]
       failures.jsonl                  每失败业务行一条，含 stage、error
       manifest.json                   行数、缺失、失败、文件校验值
       backup.json                     本机暂存回执，仅在启用暂存时存在

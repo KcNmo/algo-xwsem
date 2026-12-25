@@ -1,4 +1,4 @@
-"""分片内做矩阵乘法。只评同一授权专辑的成片，先检查可见时间，再取可用历史行。"""
+"""分片内做矩阵乘法。只评同一授权域的历史成片，先检查可见时间，再取可用历史行。"""
 from dataclasses import dataclass
 from itertools import batched
 import json
@@ -8,7 +8,6 @@ import numpy as np
 
 from .. import snapshot
 from ..embedding.builder import DIMS
-from ..features.identity import domain
 from ..records import sha
 
 
@@ -94,29 +93,35 @@ def queries(source, selected, cutoff):
         raise ValueError("指定的待评 ID 不存在或不可用")
 
 
+def scope(row):
+    # 特征身份仍绑定专辑。仅评测候选按授权域跨专辑匹配。
+    return str(row.get("scope_id", ""))
+
+
 def visible(rows, query):
     """返回可比较行掩码和因缺少版本时间无法验证的行数。"""
     mask = np.zeros(len(rows), dtype=bool)
-    unknown = 0
+    unknown = [0, 0]
     for i, row in enumerate(rows):
-        if domain(row) != domain(query.meta) or row["asset_id"] == query.meta["asset_id"]:
+        if scope(row) != scope(query.meta) or row["asset_id"] == query.meta["asset_id"]:
             continue
         start, end = row.get("available_from"), row.get("available_to")
         if query.cutoff is None:
             mask[i] = end is None
         elif start is None:
-            unknown += 1
+            unknown[int(row["album_id"] != query.meta["album_id"])] += 1
         else:
             mask[i] = int(start) < query.cutoff and (end is None or int(end) > query.cutoff)
     return mask, unknown
 
 
-def blocks(history, batch, block_size):
+def blocks(history, batch, block_size, excluded):
     probes = {k: np.stack([q.vectors[k] for q in batch]) for k in DIMS}
-    domains = {domain(q.meta) for q in batch}
+    domains = {scope(q.meta) for q in batch}
     asset_index, file_index = {}, {}
     for folder, rows in history.parts():
-        relevant = [r for r in rows if domain(r) in domains]
+        relevant = [r for r in rows if scope(r) in domains
+                    and (scope(r), r["asset_id"]) not in excluded]
         if not relevant:
             continue
         data, facts = matrices(folder), fields(folder)

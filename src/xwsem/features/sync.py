@@ -7,7 +7,7 @@ import tempfile
 
 from .. import pipeline, snapshot
 from ..finished_range import FinishedRange, coverage, csv_progress, in_library_scope, mysql_checkpoint
-from ..layout import partition, runtime, state_path
+from ..layout import library_partition, runtime, state_path
 from ..records import digest, encode, sha, validate_row
 from .identity import clean, valid_sha
 from .index import Library, active_key, base_spec, entries, metadata, write_index
@@ -110,11 +110,24 @@ def restore_state(root):
         return state
 
 
+def publish_attached(state, prefix):
+    """先完成特征库提交。报告失败可直接补传，无需回退水位或重跑推理。"""
+    if prefix and state.get("reports"):
+        from ..evaluation.publish import publish_report
+        folder = Path(state["reports"]) / "history"
+        try:
+            receipt = publish_report(folder, prefix)
+        except (ValueError, OSError, KeyError, RuntimeError) as exc:
+            raise RuntimeError(f"特征库已提交，报告发布失败。可单独补传 {folder} ({exc})") from exc
+        print(encode(receipt), flush=True)
+
+
 def _publish_existing(library, prefix):
     if library.legacy:
         raise ValueError("请先用 migrate-library 将旧库迁移到新目录")
     library.verify()
     finish(library, prefix)
+    publish_attached(library.state, prefix)
     return library.state
 
 
@@ -132,7 +145,7 @@ def replay(library, publish_prefix=None):
 
 
 def commit(root, desc, active, sources, report, batch, stats, *, old=None, changed=None,
-           compare_daily=False, publish_prefix=None, evaluate_changes=True, progress=None):
+           publish_prefix=None, evaluate_changes=True, progress=None):
     state = dict(batch_id=batch, last_success_s=report["cutoff_s"], kind=report["kind"],
                  albums=report["albums"], selection=report["selection"], **FinishedRange.from_config(report).fields())
     state["initial_batch"] = old.state["initial_batch"] if old else report.get("initial_batch", batch)
@@ -166,26 +179,32 @@ def commit(root, desc, active, sources, report, batch, stats, *, old=None, chang
             folder.rename(dst)
     state["index_id"] = index_id
     current = Library(root, state=state)
-    if changed and evaluate_changes:
+    prepare(root, state, current.manifest, report["mode"], active, old)
+    if old and changed and evaluate_changes:
+        from ..evaluation.business.report import business_version
+        from ..evaluation.publish import checked_manifest
         from ..evaluation.report import evaluate
-        query = current.view(changed)
-        reports = runtime(root) / "reports" / partition(report["cutoff_s"]) / index_id
-        for name, history in (("history", current.view(changed, exclude=True)), ("within", query)):
-            if name == "within" and not compare_daily:
-                continue
-            output = reports / name
-            if output.exists():
-                saved = snapshot.read(output / "manifest.json")
-                if (saved["history_snapshot"] != history.checksum or saved["query_snapshot"] != query.checksum
-                        or any(sha(output / k) != v for k, v in saved["checksums"].items())):
-                    raise ValueError("已有报告损坏或与本批不符")
-            else:
-                evaluate(history, query, output, selected={k[-1] for k in changed} if name == "within" else ())
+        from ..evaluation.scoring import load_rules, version
+        query, history = current.view(changed), current.view(changed, exclude=True)
+        day = library_partition(state)
+        operation = report.get("operation")
+        kind = operation if operation in ("import", "backfill") else "daily"
+        context = dict(type=kind, dt=day[3:], batch_id=batch, index_id=index_id, release_id=state["release_id"])
+        revision = digest([version(load_rules()), business_version()])
+        reports = runtime(root) / "reports" / day / index_id / revision
+        output = reports / "history"
+        if output.exists():
+            saved = checked_manifest(output)
+            if (saved["history_snapshot"] != history.checksum or saved["query_snapshot"] != query.checksum
+                    or saved["context"] != context or saved["evaluation_version"] != version(load_rules())):
+                raise ValueError("已有报告与本批不符")
+        else:
+            evaluate(history, query, output, context=context)
         state["reports"] = reports.absolute().as_posix()
     if old:
         old.check_unchanged()
-    prepare(root, state, current.manifest, report["mode"], active, old)
     finish(current, publish_prefix, old)
+    publish_attached(state, publish_prefix)
     return dict(state, rows=len(active), stats=dict(stats))
 
 
@@ -284,7 +303,7 @@ def check_pending_import(root, state):
 
 
 def sync(root, path, cfg, *, summary_path=None, cache=None, source=None, worker_class=None,
-         recheck=False, compare_daily=False, stage_prefix=None, publish_prefix=None, evaluate_changes=True,
+         recheck=False, stage_prefix=None, publish_prefix=None, evaluate_changes=True,
          expected_dates=None):
     root, path = Path(root), Path(path)
     report = summary(summary_path or path.with_suffix(".summary.json"), path, expected_dates=expected_dates)
@@ -298,12 +317,12 @@ def sync(root, path, cfg, *, summary_path=None, cache=None, source=None, worker_
             return replay(old, publish_prefix)
         check_window(old, report)
         return apply_batch(root, old, path, cfg, report, batch, cache=cache, source=source,
-                           worker_class=worker_class, recheck=recheck, compare_daily=compare_daily,
+                           worker_class=worker_class, recheck=recheck,
                            stage_prefix=stage_prefix, publish_prefix=publish_prefix, evaluate_changes=evaluate_changes)
 
 
 def apply_batch(root, old, path, cfg, report, batch, *, cache=None, source=None, worker_class=None,
-                recheck=False, compare_daily=False, stage_prefix=None, publish_prefix=None,
+                recheck=False, stage_prefix=None, publish_prefix=None,
                 evaluate_changes=True, progress=None):
     """调用方持有库写锁。三种来源共用变更校验、推理、复用和唯一提交点。"""
     if report.get("operation") == "import":
@@ -352,7 +371,7 @@ def apply_batch(root, old, path, cfg, report, batch, *, cache=None, source=None,
                                                    or len(active) != len(old.index) + stats["added"]):
         raise ValueError("历史回补与已有成片发生冲突")
     return commit(root, desc, active, sources, report, batch, stats, old=old, changed=changed,
-                  compare_daily=compare_daily, publish_prefix=publish_prefix, evaluate_changes=evaluate_changes,
+                  publish_prefix=publish_prefix, evaluate_changes=evaluate_changes,
                   progress=progress)
 
 

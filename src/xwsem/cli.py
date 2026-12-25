@@ -29,6 +29,7 @@ def main():
     p.add_argument("--report", type=Path, required=True, help="包含 manifest.json 和 details.jsonl 的评测目录")
     p.add_argument("--output", type=Path, required=True, help="新的业务报告目录")
     p.add_argument("--business-config", type=Path, help="自定义业务文案和展示配置")
+    p.add_argument("--publish", action="store_true", help="带上原技术明细，发布完整报告")
     p = commands.add_parser("evaluate", help="CPU 分块扫描，生成技术和业务重复度报告")
     p.add_argument("--history", type=Path, required=True, help="历史工作目录或快照目录")
     p.add_argument("--queries", type=Path, required=True, help="待评工作目录或快照目录")
@@ -41,6 +42,15 @@ def main():
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--block-size", type=int, default=1024)
     p.add_argument("--write-pairs", action="store_true", help="输出全部合格素材对，仅推荐小样标定")
+    p.add_argument("--publish", action="store_true", help="校验后发布至 DMP，全部素材对仅留本机")
+    p = commands.add_parser("publish-report", help="补发已生成的评测报告，不重算向量或评分")
+    p.add_argument("--report", type=Path, required=True)
+    p = commands.add_parser("report-get", help="读取 COS 报告索引，省略查询条件时返回最新日报")
+    selectors = p.add_mutually_exclusive_group()
+    selectors.add_argument("--asset-id")
+    selectors.add_argument("--batch-id")
+    p.add_argument("--scope-id", default="")
+    p.add_argument("--detail", action="store_true", help="读取该素材各版本的完整评测明细")
     for cmd, help_text in (("init-library", "接入一次全量快照"), ("sync", "提交每日增量或全量元数据对账"),
                            ("migrate-library", "从已有库迁移有效特征"),
                            ("publish-library", "补发本地库至 COS"), ("restore-state", "校验当前发布并恢复本地进度"),
@@ -65,7 +75,6 @@ def main():
             p.add_argument("--stage-prefix")
             p.add_argument("--recheck-media", action="store_true", help="重新下载核验本次清单中的有效视频")
             p.add_argument("--no-report", action="store_true", help="只计算特征和发布，不生成日报")
-            p.add_argument("--compare-daily", action="store_true", help="另出当批内部重复报告")
     for cmd in ("doctor", "plan", "run", "verify", "publish"):
         p = commands.add_parser(cmd)
         if cmd in {"doctor", "plan", "run"}:
@@ -118,19 +127,33 @@ def main():
         cfg = snapshot.read(args.config)
         source = media.Media(args.local_media, cfg["max_file_bytes"]) if args.local_media else None
         result = sync(args.library, args.input, cfg, summary_path=args.summary, cache=args.cache,
-                      source=source, compare_daily=args.compare_daily, recheck=args.recheck_media,
+                      source=source, recheck=args.recheck_media,
                       evaluate_changes=not args.no_report,
                       stage_prefix=args.stage_prefix, publish_prefix=args.publish_prefix,
                       expected_dates=FinishedRange.configured())
     elif args.cmd == "business":
         from .evaluation.business.report import regenerate
-        result = regenerate(args.report, args.output, args.business_config)
+        result = regenerate(args.report, args.output, args.business_config, complete=args.publish)
+        if args.publish:
+            from .evaluation.publish import publish_report
+            result["published"] = publish_report(args.output)
     elif args.cmd == "evaluate":
         from .evaluation.report import evaluate
         result = evaluate(args.history, args.queries, args.output, rules_path=args.rules,
                           selected=args.query_id, cutoff=args.cutoff_s, top_k=args.top_k,
                           business_config=args.business_config,
                           batch_size=args.batch_size, block_size=args.block_size, write_pairs=args.write_pairs)
+        if args.publish:
+            from .evaluation.publish import publish_report
+            result["published"] = publish_report(args.output)
+    elif args.cmd == "publish-report":
+        from .evaluation.publish import publish_report
+        result = publish_report(args.report)
+    elif args.cmd == "report-get":
+        from .evaluation.publish import lookup
+        if (args.scope_id or args.detail) and not args.asset_id:
+            parser.error("--scope-id 和 --detail 需要配合 --asset-id")
+        result = lookup(asset_id=args.asset_id, scope_id=args.scope_id, batch_id=args.batch_id, detail=args.detail)
     elif args.cmd in {"verify", "publish"}:
         with pipeline.locked(args.work):
             root = args.work / "snapshot"

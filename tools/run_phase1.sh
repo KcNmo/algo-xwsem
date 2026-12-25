@@ -22,14 +22,15 @@ usage() {
   update             5090 从 UDA 全量分区首次建库或每日更新，默认发布至 COS
   backfill           回补历史到同一正式库，默认发布，保留每日进度
   import             用本地或 COS 源桶 CSV 首次建库或追加导入，默认发布，保留每日进度
-  all / resume       首次建库或自动续跑，默认到首份报告，不执行每日同步
+  all / resume       首次建库或自动续跑，默认到建库，不执行每日同步
   setup models export check smoke full init report
                      以上为首次流程的顺序，任选一个名称可单独执行
   setup-export       仅安装内网导出机环境
   setup-storage      仅安装 COS、ZOS 验收依赖，无需 GPU、模型或 MySQL
   source-check       从历史清单读取一条真实原片，下载校验后清理临时文件
   storage-check      写入两个合成对象，分别经 COS 和 ZOS 下载并核对
-  publish            将现有素材库归档至 DMP 私有桶并回读
+  publish            将现有素材库及当前附带的报告归档至 DMP 私有桶并回读
+  publish-report     用 --report 目录 单独补发已有报告
   daily              UDA 每日更新并生成日报，执行一次
   export-daily       内网机按 state/sync.json 导出增量
   sync --batch 名称  GPU 机接收 exports/dt=YYYYMMDD/<名称>.jsonl 和同名摘要
@@ -51,10 +52,11 @@ usage() {
   --offline-models        仅使用本地 weights/，仍执行 doctor
   --local-media 目录      使用按 COS Key 存放的原片镜像
   --public-media          尝试公开读取原片，免原片密钥，DMP 凭证规则不变
-  --query-id ID           指定报告的成片 ID，默认取当前库第一条成片
+  --query-id ID           指定报告的成片 ID，可重复指定，整批排除互评
   --install-system        setup 时通过 apt 安装 FFmpeg、tmux 和 python3-venv
-  --publish               建库或同步时发布至 DMP，单独 report 命令可发布报告
-  --local-only            update、backfill 或 import 仅本机提交，稍后可用 publish 补传
+  --publish               显式发布，update、daily、sync、report、import、backfill 默认发布
+  --local-only            只写本机，不上传特征和报告
+  --with-report           追加导入、回补时同时生成报告
   --no-report             跳过重复度评测
   --reconcile             同机增量或分机导出时执行完整对账
   --cos-only              仅用 COS 回读，不能作为 ZOS 边车通过的依据
@@ -68,6 +70,8 @@ command_name=${1:-help}
 case "$command_name" in help|-h|--help) usage; exit 0 ;; esac
 shift
 uda=0 source_mode= dry_run=0 shrink=0 dt=
+query_ids=()
+with_report=0 report_dir=
 history_args=()
 csv_args=()
 uda_args=()
@@ -90,13 +94,14 @@ while (( $# )); do
       [[ -z $source_mode || $source_mode == "${1#--}" ]] || die "--uda 与 --mysql 互斥"
       source_mode=${1#--}
       shift ;;
-    --from|--to|--local-media|--query-id|--batch)
+    --from|--to|--local-media|--query-id|--batch|--report)
       [[ -n ${2:-} && $2 != --* ]] || die "$1 缺少参数"
       case "$1" in
         --from) first=$2 ;;
         --to) last=$2 ;;
         --local-media) mirror=$2 ;;
-        --query-id) query_id=$2 ;;
+        --query-id) query_id=$2; query_ids+=("$2") ;;
+        --report) report_dir=$2 ;;
         --batch) batch=$2 ;;
       esac
       shift 2 ;;
@@ -107,6 +112,7 @@ while (( $# )); do
     --publish) publish=1; shift ;;
     --local-only) local_only=1; shift ;;
     --no-report) no_report=1; shift ;;
+    --with-report) with_report=1; shift ;;
     --reconcile) reconcile=1; shift ;;
     --cos-only) export XWSEM_READBACK=cos; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -117,6 +123,13 @@ if (( public_media )) && [[ -n $mirror ]]; then
   die "--public-media 和 --local-media 只能选择一种原片读取方式"
 fi
 
+if (( with_report && no_report )); then die "--with-report 和 --no-report 互斥"; fi
+if (( with_report )) && [[ $command_name != import && $command_name != backfill ]]; then
+  die "--with-report 仅用于 import 和 backfill"
+fi
+if [[ $command_name == publish-report ]]; then
+  [[ -n $report_dir && $local_only == 0 ]] || die "publish-report 需要 --report 目录，不接受 --local-only"
+elif [[ -n $report_dir ]]; then die "--report 仅用于 publish-report"; fi
 if (( local_only && publish )); then die "--local-only 与 --publish 互斥"; fi
 if [[ $source_mode == uda ]] && (( preexported )); then die "--uda 与 --preexported 互斥"; fi
 case "$command_name" in
@@ -143,7 +156,7 @@ if [[ $command_name == backfill || $command_name == import ]]; then
   fi
   (( ! dry_run || ! publish )) || die "--dry-run 不发布"
   if (( ! local_only && ! dry_run )); then publish=1; fi
-  no_report=1
+  if (( ! with_report )); then no_report=1; fi
 elif (( dry_run )); then
   die "--dry-run 仅用于 backfill 或 import"
 fi
@@ -153,14 +166,17 @@ if [[ -n $dt ]] || (( shrink )); then
   uda_args+=(--dt "$dt")
   if (( shrink )); then uda_args+=(--allow-shrink); fi
 fi
+case "$command_name" in
+  update|daily|sync|report)
+    if (( ! local_only )); then publish=1; fi ;;
+esac
 if [[ $command_name == update ]]; then
-  if (( ! local_only )); then publish=1; fi
-  no_report=1
   if [[ -f $state ]]; then
     command_name=daily
   elif [[ -f $library/latest.json ]]; then
     die "已存在正式库，请先执行 xwsem restore-state --library $library"
   else
+    no_report=1
     command_name=resume
   fi
 fi
@@ -170,15 +186,15 @@ fi
 
 case "$command_name" in
   all|resume)
-    if [[ $command_name == resume && -z $first && -z $last && -x .venv/bin/xwsem ]]; then
+    if [[ $command_name == resume && -z $first && ( -z $last || $last == report || $last == init ) && -x .venv/bin/xwsem ]]; then
       if [[ -f "$bootstrap"/snapshot/manifest.json ]]; then first=init
       elif [[ -f "$bootstrap"/run.json ]]; then first=full
       elif [[ -f "$root"/tmp/smoke/run.json ]]; then first=smoke
       fi
     fi
     first=${first:-setup}
-    if (( no_report )); then last=${last:-init}; fi
-    last=${last:-report}
+    last=${last:-init}
+    if (( no_report )) && [[ $last == report ]]; then last=init; fi
     steps=()
     active=0
     for name in "${stages[@]}"; do
@@ -187,7 +203,7 @@ case "$command_name" in
       if [[ $name == "$last" && $active == 1 ]]; then active=2; break; fi
     done
     [[ $active == 2 ]] || die "无效阶段范围 $first 到 $last" ;;
-  setup|setup-export|setup-storage|source-check|storage-check|publish|models|export|check|smoke|full|init|report|daily|export-daily|sync|status|backfill|import)
+  setup|setup-export|setup-storage|source-check|storage-check|publish|publish-report|models|export|check|smoke|full|init|report|daily|export-daily|sync|status|backfill|import)
     [[ -z $first && -z $last ]] || die "--from 和 --to 仅用于 all 或 resume"
     steps=("$command_name") ;;
   *) die "未知命令 $command_name，请使用 --help" ;;
@@ -379,6 +395,9 @@ for stage in "${steps[@]}"; do
     storage-check)
       output_credentials
       "$py" -m tools.storage_check 2>&1 | tee -a "$logs"/storage-check.log ;;
+    publish-report)
+      output_credentials
+      "$cli" publish-report --report "$report_dir" 2>&1 | tee -a "$logs"/publish.log ;;
     publish)
       [[ -f $state ]] || die "请先初始化素材库"
       output_credentials
@@ -431,12 +450,10 @@ for stage in "${steps[@]}"; do
         "$py" -m tools.phase1_artifacts init
       fi ;;
     report)
-      report_publish=0
-      if [[ $command_name == report ]] && (( publish )); then
-        output_credentials
-        report_publish=1
-      fi
-      "$py" -m tools.phase1_artifacts report "$query_id" "$report_publish" | tee -a "$logs/phase1.log" ;;
+      if (( publish )); then output_credentials; fi
+      if (( ! ${#query_ids[@]} )); then query_ids=(""); fi
+      "$py" -m tools.phase1_artifacts report "${query_ids[0]}" "$publish" "${query_ids[@]:1}" \
+        2>&1 | tee -a "$logs/phase1.log" ;;
     daily|sync|backfill|import)
       [[ $stage == import || -f $state ]] || die "请先初始化素材库"
       if [[ $stage == daily ]] && (( uda )); then
@@ -469,7 +486,7 @@ for stage in "${steps[@]}"; do
         runner+=(--publish-prefix "$prefix")
       fi
       if (( reconcile )); then runner+=(--reconcile); fi
-      if (( no_report )); then runner+=(--no-report); else runner+=(--compare-daily); fi
+      if (( no_report )); then runner+=(--no-report); elif (( with_report )); then runner+=(--with-report); fi
       "${runner[@]}" ${media_args[@]+"${media_args[@]}"} \
         2>&1 | tee -a "$logs/$stage.log" ;;
     export-daily)

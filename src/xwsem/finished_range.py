@@ -3,18 +3,13 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from functools import cached_property
 import json
-import os
-from pathlib import Path
 
 from .layout import BEIJING
-from .resources import ROOT
+from .resources import config_path
 
 
 def export_config_path():
-    if path := os.getenv("XWSEM_EXPORT_CONFIG"):
-        return Path(path)
-    local = ROOT / "configs/export.json"
-    return local if local.exists() else ROOT / "configs/export.defaults.json"
+    return config_path("export")
 
 
 def _day(value, key):

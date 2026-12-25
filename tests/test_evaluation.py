@@ -122,7 +122,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(len(a["matches"]["overall"]), 1)
 
     def test_query_batch_missing_and_no_comparable_rows(self):
-        write(self.q, [record("s", missing=("script",)), record("q", album_id="99"), record("active")])
+        write(self.q, [record("s", missing=("script",)), record("q", album_id="99", scope_id="private"), record("active")])
         write(self.h, [record("old"), record("past", available_to=25)])
         a, b, c = self.report(batch_size=3)
         self.assertEqual(a["primary_mode"], "visual_context")
@@ -190,3 +190,49 @@ class ReportTest(unittest.TestCase):
         snapshot.save(path, manifest)
         with self.assertRaisesRegex(ValueError, "不兼容"):
             snapshot.verify(self.h)
+
+    def test_scope_album_breakdown_dedup_and_missing_denominators(self):
+        write(self.q, [record("Q", scope_id="A", available_from=100)])
+        write(self.h, [
+            record("old", scope_id="A", cid="shared", sim=.98, available_from=10),
+            record("old", scope_id="A", cid="shared", sim=.94, available_from=20, version="2"),
+            record("near", scope_id="A", cid="shared", album_id="8", sim=.97, available_from=10),
+            record("far", scope_id="A", album_id="8", sim=.1, available_from=15),
+            record("silent", scope_id="A", album_id="8", missing=("script",), available_from=12),
+            record("future", scope_id="A", album_id="8", available_from=100),
+            record("unverified", scope_id="A", album_id="8"),
+            record("private", scope_id="B", available_from=1),
+            record("default", available_from=1),
+            record("Q", scope_id="A", album_id="9", available_from=5),
+        ], size=2)
+        a, = self.report(block_size=1, top_k=1)
+        b, = self.report("wide", block_size=512, top_k=8)
+        self.assertEqual(a["scopes"], b["scopes"])
+        whole, same, cross = [a["scopes"][k] for k in ("global", "same_album", "cross_album")]
+        self.assertEqual([s["eligible_ids"] for s in (whole, same, cross)], [4, 1, 3])
+        self.assertEqual([s["unknown_time_rows"] for s in (whole, same, cross)], [1, 0, 1])
+        self.assertEqual(whole["metrics"], a["metrics"])
+        m = whole["metrics"]["overall"]
+        self.assertEqual((m["high_ids"], m["high_id_rate"], m["coverage_rate"]), (2, 2/3, 3/4))
+        self.assertEqual((m["high_files"], m["evaluated_files"], m["high_file_rate"]), (1, 2, .5))
+        self.assertEqual(same["metrics"]["overall"]["high_id_rate"], 1)
+        self.assertEqual(cross["metrics"]["overall"]["high_id_rate"], .5)
+        self.assertEqual(cross["metrics"]["visual"]["high_id_rate"], 2/3)
+        self.assertIsNone(same["metrics"]["visual_context"]["high_id_rate"])
+        with (self.root / "report/summary.csv").open(encoding="utf-8-sig") as src:
+            row = next(csv.DictReader(src))
+        self.assertEqual(float(row["cross_album_overall_high_id_rate"]), .5)
+        self.assertEqual(row["same_album_visual_context_high_id_rate"], "")
+
+    def test_selected_queries_never_compare_even_in_separate_blocks(self):
+        write(self.h, [record("q1"), record("q2", album_id="8"), record("history", album_id="9"),
+                       record("private", scope_id="private")])
+        out = self.root / "result"
+        evaluate(self.h, self.h, out, selected=["q1", "q2"], batch_size=1, block_size=1, write_pairs=True)
+        pairs = [json.loads(line) for line in (out / "pairs.jsonl").read_text().splitlines()]
+        self.assertEqual([r["history"]["asset_id"] for r in pairs], ["history", "history"])
+        for line in (out / "details.jsonl").read_text().splitlines():
+            item = json.loads(line)
+            self.assertEqual(item["scopes"]["cross_album"]["eligible_ids"], 1)
+            self.assertEqual(item["scopes"]["same_album"]["eligible_ids"], 0)
+            self.assertIsNone(item["scopes"]["same_album"]["metrics"]["overall"]["coverage_rate"])

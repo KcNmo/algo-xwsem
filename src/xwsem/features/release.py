@@ -15,8 +15,15 @@ from .identity import valid_sha
 from .index import Library, catalog_row
 
 
-SCHEMAS = ("metadata", "facts", "catalog", "changes", "release", "understanding")
 POINTER = ("release_id", "release", "release_sha256", "index_id", "batch_id")
+
+
+def schema_paths(version):
+    if version not in (1, 2):
+        raise ValueError("基础结构版本不兼容")
+    # 发布协议、元数据和目录不变。按特征库版本选择事实及其字段定义。
+    return ("schemas/metadata_v1.json", "schemas/catalog_v1.json", "schemas/changes_v1.json",
+            "schemas/release_v1.json", f"schemas/facts_v{version}.json", f"schemas/understanding_v{version}.json")
 
 
 def pointer(state):
@@ -64,8 +71,7 @@ def prepare(root, state, manifest, mode, active, old):
     previous = pointer(old.state) if old else None
     dt = library_partition(state)
     schemas = {}
-    for name in SCHEMAS:
-        relative = f"schemas/{name}_v1.json"
+    for relative in schema_paths(manifest["schema_version"]):
         schemas[relative] = immutable(root / relative, lambda p: shutil.copyfile(ROOT / relative, p))
     rid = digest([previous, state["index_id"], mode, schemas])
     changes = f"changes/{dt}/{rid}.jsonl"
@@ -106,13 +112,13 @@ def verify_release(root, state):
             or r["changes"] != f"changes/{dt}/{rid}.jsonl"
             or r["catalog"] != f"catalog/{index}/current.jsonl"
             or sha(root / r["changes"]) != r["changes_sha256"]
-            or sha(root / r["catalog"]) != r["catalog_sha256"]
-            or set(r["schemas"]) != {f"schemas/{s}_v1.json" for s in SCHEMAS}
-            or any(sha(root / name) != stamp for name, stamp in r["schemas"].items())):
+            or sha(root / r["catalog"]) != r["catalog_sha256"]):
         raise ValueError("发布版本、变更清单或结构校验失败")
     manifest = root / "catalog" / index / "manifest.json"
     data = snapshot.read(manifest)
-    if (sha(manifest) != index or data["progress"] != r["progress"] or data["input_rows"] != r["rows"]
+    if (sha(manifest) != index or set(r["schemas"]) != set(schema_paths(data["schema_version"]))
+            or any(sha(root / name) != stamp for name, stamp in r["schemas"].items())
+            or data["progress"] != r["progress"] or data["input_rows"] != r["rows"]
             or data["index_sha"] != r["catalog_sha256"] or data["feature_version"] != r["feature_version"]
             or data["dims"] != r["dims"] or r["cutoff_s"] != data["progress"]["last_success_s"]):
         raise ValueError("发布清单与有效目录不一致")

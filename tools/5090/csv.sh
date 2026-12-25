@@ -12,7 +12,7 @@ usage() {
   ./tools/5090/csv.sh status
 输入方式三选一。COS 使用非 DMP 源桶，目录须有 _SUCCESS。
 可直接首次建库，也可追加到已有成片库。首次正式导入会准备环境和模型。
-去掉 --dry-run 后正式导入并发布，--local-only 仅本机提交。
+追加导入可加 --with-report 评测并发布。去掉 --dry-run 后正式导入并发布，--local-only 仅本机提交。
 HELP
 }
 

@@ -62,6 +62,7 @@ th,td{border-block:1px solid #e8ecf3;overflow-wrap:anywhere}
 .list th:nth-child(6){width:8%}
 .name{border:0;padding:0;color:var(--ink);background:none;text-align:left;font-weight:600;font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.5}
 .name:hover{background:none}.sub{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+.topic{display:block;font-size:12px;color:#375ad0;margin-top:5px}
 .badge{display:inline-flex;gap:6px;align-items:center;border-radius:6px;padding:4px 9px;font-size:12px;background:var(--bg);color:var(--fg);font-weight:600;white-space:nowrap}
 .badge .dot{width:7px;height:7px}.num{font-size:16px;font-variant-numeric:tabular-nums}.arrow{white-space:nowrap;text-align:right;color:var(--accent)}
 #empty{text-align:center;color:var(--muted);padding:42px}#pages{padding:14px 24px}
@@ -77,11 +78,20 @@ body:has(dialog[open]){overflow:hidden}
 #detail h3{margin:22px 0 9px}
 .call{padding:16px 18px;border-radius:10px;background:#f0f4ff;margin:16px 0}
 .call b{font-size:16px;color:#2546b6}.call p{margin-top:6px;line-height:1.75}
+.summaries{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:10px;margin:14px 0}
+.summaries section{padding:13px 15px;background:#f7f9fc;border:1px solid var(--line);border-radius:10px}
+.summaries section:first-child{background:#f2f6ff;border-color:#dbe5ff}
+.summaries b{color:#485c78;font-size:12px}.summaries section:first-child b{color:#3155ce}
+.summaries p{margin-top:6px;line-height:1.7}
+.eduNote{margin-bottom:12px}.attr{font-size:12px;font-weight:550;display:inline-block;border-radius:5px;padding:1px 7px}
+.attr.same{color:#3052aa;background:#edf2ff}.attr.partial{color:#835210;background:#fff4df}
+.attr.different{color:#11675a;background:#e6f6f2}.attr.unknown{color:#536782;background:#eef1f6}
 .kpis{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);padding:13px 0;border-radius:10px;margin-bottom:9px}
 .kpis div{padding:0 14px;border-left:1px solid var(--line)}.kpis div:first-child{border-left:none}
 .kpis strong{display:block;font-size:20px}
 #detail td,#detail th{padding:9px 10px;line-height:1.6;vertical-align:top}
 #detail th:first-child{width:16%}#detail th:nth-child(2){width:17%}
+#detail th:nth-child(2):last-child{width:auto}
 #detail td[colspan]{grid-column:1/-1}.tag{color:#536782;font-size:12px;font-weight:550}.similar{color:#b54132}.different{color:#03775c}.check{color:#99640b}
 .tip{border-top:1px solid var(--line);padding:10px 0;display:flex;gap:13px}.tip b{color:#375ad0;min-width:48px}
 .notes{padding-left:20px;margin:8px 0}.notes li{margin:5px 0}
@@ -149,7 +159,7 @@ body{background:white}.tools,#pages,.bar button,.heading button,.close,.arrow{di
   <section class="panel list">
     <div class="listHead"><h2>素材清单<span aria-live="polite" id="count"></span></h2>
       <div class="tools">
-        <label class="search"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" aria-label="搜索素材、参考片 ID 或主题" placeholder="搜索 ID 或素材主题"></label>
+        <label class="search"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" aria-label="搜索 ID、主题、摘要、关键词和教育属性" placeholder="搜 ID、摘要、学科或知识点"></label>
         <select id="level" aria-label="重复程度"><option value="">全部程度</option></select>
         <select id="type" aria-label="重复类型"><option value="">全部类型</option></select>
         <select id="action" aria-label="测试建议"><option value="">全部建议</option></select>
@@ -175,6 +185,12 @@ body{background:white}.tools,#pages,.bar button,.heading button,.close,.arrow{di
 const $ = id => document.getElementById(id);
 const {settings,items} = JSON.parse($("payload").textContent);
 const {actions,levels,pageSize} = settings;
+function pct(v) {
+  if (v==null) return "—";
+  if (v>0 && v<0.0001) return "<0.01%";
+  return Number((v*100).toFixed(2))+"%";
+}
+const scopeText=settings.ranges?"同一授权域内可见的历史成片，排除整批待评 ID":"原报告指定的历史成片";
 const order = ["low","partial","high","exact","unknown"];
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -194,7 +210,7 @@ for (const x of items){
   for (const t of new Set(x.types)) add(types,t);
 }
 document.title = $("title").textContent = settings.title;
-$("subtitle").textContent = "本批共 "+items.length+" 条，按素材版本统计 · 与各自专辑内可见的历史成片对比";
+$("subtitle").textContent = "本批共 "+items.length+" 条，按素材版本统计 · 对照"+scopeText;
 $("demo").hidden = !settings.simulation;
 $("total").textContent = items.length;
 $("caveat").textContent = (settings.experimental?"当前为试验规则，结论请结合原片复核。":"")+"建议只考虑内容差异，不预测投放效果。";
@@ -224,6 +240,9 @@ const repeated=(totals.get("exact")||0)+(totals.get("high")||0);
 $("batchNote").textContent=repeated ?
   "建议先查看 "+repeated+" 条高度或完全重复的素材，确认是否有新的测试目的。" :
   (totals.get("unknown")===items.length?"本批暂无可判断重复程度的素材。":"在可比较的范围内，没有发现高度或完全重复的素材。");
+const known=items.length-(totals.get("unknown")||0);
+$("batchNote").append(el("div","高重复占比 "+pct(repeated/items.length)+" · 评测覆盖率 "+pct(known/items.length)+
+  " · 可评素材高重复率 "+pct(known?repeated/known:null)));
 function insight(n,title,description) {
   if (!n) return;
   const line=el("div",null,"insight"), amount=el("strong",n), copy=el("div");
@@ -240,7 +259,8 @@ let page=1, filtered=items;
 function filter(){
   const keyword=$("search").value.trim().toLowerCase(), level=$("level").value, type=$("type").value, action=$("action").value;
   filtered=items.filter(x=>(!level||x.level===level)&&(!type||x.types.includes(type))&&(!action||x.action===action)&&
-    (!keyword||[x.asset,x.subject,x.reference].some(s=>s!=null&&String(s).toLowerCase().includes(keyword))));
+    (!keyword||[x.asset,x.subject,x.reference,x.model_summary,x.ref_model_summary,
+      ...x.education_rows.flatMap(r=>[r.current,r.old])].some(s=>s!=null&&String(s).toLowerCase().includes(keyword))));
   for(const btn of $("legend").children) btn.setAttribute("aria-pressed",String(btn.dataset.level===level));
   page=1; render();
 }
@@ -257,10 +277,14 @@ function render(){
     name.setAttribute("aria-label","查看素材 "+x.asset+" 版本 "+x.version+" 的详情");
     const a=tr.insertCell();
     a.append(name,el("span","ID "+x.asset+" · v"+x.version,"sub"));
+    const topics=x.education_rows.filter(r=>["education_stage","subjects"].includes(r.key)&&r.current);
+    if(topics.length) a.append(el("span",topics.map(r=>display(r.current)).join(" · "),"topic"));
     tr.insertCell().append(badge(x));
-    tr.insertCell().append(el("span",x.overlap),el("small","变化线索 · "+x.change,"sub"));
+    const change=tr.insertCell();
+    change.append(el("span",x.overlap),el("small","变化线索 · "+x.change,"sub"));
+    if(x.education_types.length) change.append(el("small",x.education_types.join(" · "),"topic"));
     const hit=tr.insertCell();
-    hit.append(el("b",x.hits==null?"—":x.hits+" 条","num"));
+    hit.append(el("b",x.hits==null?"—":x.hits+" 条"+(x.hit_rate!=null?" · "+pct(x.hit_rate):""),"num"));
     const basis=x.level==="exact"?"同文件":x.mode==="画面与内容"?"不含口播":"高度相似";
     hit.append(el("span",x.files==null?"无法判断":x.files?x.files+" 个文件 · "+basis:
       x.mode==="画面与内容"?"仅查画面与内容":"未达高度相似","sub"));
@@ -284,24 +308,78 @@ function show(title){
   return $("detail");
 }
 const status={similar:"高度相似",mixed:"部分接近",different:"差异较大",unknown:"信息不足",check:"记录有别",same:"记录一致"};
+function display(value){
+  return Array.isArray(value)?value.join("、"):value;
+}
+function showEducation(box,x){
+  const hasRef=x.reference!=null;
+  box.append(el("h3","教育内容对比"),el("p",x.education_note,"eduNote"));
+  if(!x.education_rows.some(r=>r.current||r.old)) return;
+  const table=el("table"), head=table.createTHead().insertRow(), body=table.createTBody();
+  table.setAttribute("aria-label","教育属性及关键词");
+  const columns=hasRef?["属性","对比","历史素材","当前素材"]:["属性","当前素材"];
+  for(const title of columns) head.append(el("th",title));
+  for(const r of x.education_rows){
+    const tr=body.insertRow();
+    tr.insertCell().textContent=r.name;
+    if(hasRef){
+      const cell=tr.insertCell();
+      cell.append(el("span",settings.attributeStatus[r.status],"attr "+r.status));
+      if(r.status==="partial") cell.append(el("small","共有 "+display(r.shared),"sub"));
+      const old=tr.insertCell(); old.dataset.label="历史素材"; old.textContent=display(r.old)||"未识别";
+    }
+    const current=tr.insertCell(); current.textContent=display(r.current)||"未识别";
+    if(hasRef) current.dataset.label="当前素材";
+  }
+  box.append(table);
+  if(hasRef) box.append(el("p","按字段文字对比，未合并同义词。属性重合不参与重复度计分。","sub"));
+}
 function showDetail(x){
   const box=show("素材 "+x.asset+" · v"+x.version+"   /   专辑 "+x.album);
   box.append(badge(x),el("h2",x.subject),el("p","类型参考 · "+x.types.join(" / "),"muted"));
+  const cards=el("div",null,"summaries");
+  for(const [title,text] of [["当前素材 · 模型摘要",x.model_summary],["历史素材 "+x.reference+" · 模型摘要",x.ref_model_summary]]){
+    const card=el("section");
+    card.append(el("b",title),el("p",text||"暂无模型摘要",text?"":"muted"));
+    cards.append(card);
+    if(x.reference==null) break;
+  }
+  box.append(cards);
   const call=el("div",null,"call");
-  call.append(el("b",x.advice),el("p",x.summary),el("p",x.guide));
+  call.append(el("b",x.advice),el("p","业务总结 · "+x.summary),el("p",x.guide));
   box.append(call);
+  showEducation(box,x);
+  box.append(el("h3","历史库命中情况"));
   const kpis=el("div",null,"kpis");
   for(const [title,n] of [["可见历史素材",x.eligible],["本次可比素材",x.evaluated],[x.basis+"素材",x.hits],["去重后文件数",x.files]]){
     const k=el("div");k.append(el("small",title),el("strong",n??"—"));kpis.append(k);
   }
   box.append(kpis,el("p","对比方式 · "+x.mode+"　统计对象 · "+x.basis+"的历史素材","muted"));
+  if(x.breakdown){
+    const fmt=n=>n==null?"—":n.toFixed(2);
+    box.append(el("p","主模式覆盖率 "+pct(x.coverage_rate)+" · 最高分 "+fmt(x.max_score)+
+      " · 前五平均分 "+fmt(x.top5)+" · "+x.basis+"独立文件占比 "+pct(x.file_rate),"muted"));
+    box.append(el("h3","重复数量和比例"),el("p","每格显示命中数 / 可比素材数及占比。横线表示没有可比素材。全库按 ID 去重。","muted"));
+    const t=el("table"), hdr=t.createTHead().insertRow(), body=t.createTBody();
+    for(const name of ["维度",...settings.ranges]) hdr.append(el("th",name));
+    settings.dimensions.forEach((name,i)=>{
+      const tr=body.insertRow();
+      tr.insertCell().textContent=name;
+      settings.ranges.forEach((area,j)=>{
+        const [hits,n,rate]=x.breakdown[i*settings.ranges.length+j], td=tr.insertCell();
+        td.dataset.label=area;
+        td.append(el("b",pct(rate)),el("small",hits+" / "+n,"sub"));
+      });
+    });
+    box.append(t);
+  }
   if(x.notes.length){
     const ul=el("ul",null,"notes muted");
     for(const n of x.notes) ul.append(el("li",n));
     box.append(ul);
   }
   if(x.reference!=null){
-    const ref=x.reference+" · v"+x.ref_version;
+    const ref=x.reference+" · v"+x.ref_version+" · 专辑 "+x.ref_album;
     box.append(el("h3","对照历史素材 "+ref),el("p","下表仅比较这两条素材。文字来自内容识别，记录有别时请核对原片。","muted"));
     const table=el("table"), head=table.createTHead().insertRow(), body=table.createTBody();
     for(const t of ["对比项","判断","历史素材","当前素材"]) head.append(el("th",t));
@@ -328,10 +406,12 @@ function showDetail(x){
 $("help").onclick=()=>{
   const box=show("统计口径");
   for(const [title,body] of [
-    ["范围与数量","按每条待评成片的版本统计。每条只比较同专辑、同授权范围内可见的历史成片，排除自身全部版本。概览百分比是批次占比。"],
+    ["范围与数量","按待评素材版本统计。对照"+scopeText+"。高重复包括完全重复和高度重复。批次占比以全部待评版本为分母，可评素材高重复率排除信息不足的版本。"],
     ["重复程度","同一个视频文件优先判为完全重复。其余等级按本次可比范围内最接近的历史片判断。未发现明显重复仅适用于已评范围。"],
     ["相似历史素材","完全重复时统计同一文件的历史素材。其他素材统计本次对比中高度相似的历史素材。按素材 ID 和不同文件分别去重，缺少对比证据时用横线表示。"],
     ["内容解读","相似项和变化线索取自同一历史片，最多各列三项。类型可同时出现，分项不相加。文字记录有别可能来自识别差异，需复核。"],
+    ["模型摘要","直接展示内容理解模型输出的摘要。旧素材缺失时留空，业务总结和教育对比说明由评测规则生成。"],
+    ["教育内容对比","相同、部分重合、不同按归一化后的字段值判定，缺失或只有“其他”时为信息不足。标签只解释同一条对照片，不影响分数、等级和比例。"],
     ["测试建议","缺少口播时单独分析画面与内容。测试建议只依据素材差异，不推断历史投放表现、制作来源或审核结果。"]
   ]) box.append(el("h3",title),el("p",body));
 };

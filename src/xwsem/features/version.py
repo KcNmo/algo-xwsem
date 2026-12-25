@@ -4,7 +4,7 @@ from pathlib import Path
 from ..embedding.builder import CONFIG
 from ..models import PROMPT
 from ..records import digest, sha
-from ..understanding.validator import SCHEMA
+from ..understanding.validator import RETRY_PROMPT, SCHEMA
 from .identity import domain
 from .spec import configure, dimensions
 
@@ -37,7 +37,9 @@ def feature_spec(cfg):
         return spec
     understanding = dict(
         revision=task["understanding_revision"], model=weights["vl"], asr=weights.get("asr"), prompt=PROMPT,
-        schema=SCHEMA, frame_limit=cfg["frame_limit"]["vl"], reuse_asr=cfg["reuse_asr"],
+        schema=SCHEMA, schema_version=task["schema_version"], retry_prompt=RETRY_PROMPT,
+        context_revision="duration-asr-segments-v1",
+        frame_limit=cfg["frame_limit"]["vl"], reuse_asr=cfg["reuse_asr"],
         generation_limit=cfg["generation_limit"], **shared)
     embedding = dict(revision=task["embedding_revision"], model=weights["emb"], config=CONFIG,
                      builder=TEXT_BUILDER, frame_limit=cfg["frame_limit"]["emb"])
@@ -61,8 +63,14 @@ def descriptor(task, spec):
     return info
 
 
+def base_schema(manifest):
+    # 旧快照没有外层结构版本。仅使用随快照保存的版本，不能套用本机当前配置。
+    spec = manifest["feature_spec"].get("understanding")
+    return manifest.get("schema_version", spec.get("schema_version", 1) if isinstance(spec, dict) else 1)
+
+
 def feature_version(manifest):
-    return manifest.get("feature_version") or digest(["base", 1, manifest["feature_spec"]])
+    return manifest.get("feature_version") or digest(["base", base_schema(manifest), manifest["feature_spec"]])
 
 
 def ids(desc, row, cid, inputs):

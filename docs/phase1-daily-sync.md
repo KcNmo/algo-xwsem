@@ -17,7 +17,7 @@ bash tools/run_phase1.sh status
 
 - 默认选北京时间昨天的已完成分区。也可用 `--dt 20261223` 指定业务日。缺失时自动经签名 COS SDK 下载到 `exports/dt=20261223/finished.jsonl`，已下载时复用同一文件。开通读取全量元数据的权限，并在上游限制授权。即使授权专辑只占一部分，原始下载仍包含分区全部行。
 - 首次按 [finished_time_range](phase1-export.md#成片创建日期) 过滤，默认范围为北京时间 2026-12-09 至 2026-12-23，含首尾两天。固定截止日不会自动后移。后续每日更新维护所有已覆盖区间和手动导入的成片，不会自动纳入 2026-12-24 及以后创建的新成片。元数据完全相同的行跳过，元数据变化时按原片和 ASR 身份判断是否需要重新计算。换片、晚到转写、删除和专辑撤权均纳入维护。无需逐日补跑缺失的中间分区，只反映最新快照的当前有效状态。
-- `update` 默认发布至同一个 DMP 入口，不生成报告。使用 `daily --publish` 可同时生成日报。使用 `update --reconcile` 对整个覆盖范围重新比对，包含元数据未变的记录。加 `--local-only` 仅在本机提交，之后使用 `publish` 补发。仅使用 COS 回读时加 `--cos-only`。
+- `update` 默认发布至同一个 DMP 入口，首次只建库。之后与 `daily` 一样默认评测新增和特征变化的成片并上传日报。加 `--no-report` 可跳过评测。使用 `update --reconcile` 对整个覆盖范围重新比对，包含元数据未变的记录。加 `--local-only` 仅在本机提交，之后使用 `publish` 补发。仅使用 COS 回读时加 `--cos-only`。
 - 旧版 MySQL 成片库可以在原目录切换。先提交旧的待处理批次，保持专辑授权和首次范围一致，使用截止时间不早于当前库的新 UDA 分区。切换成功后仅用 UDA 维护，防止旧的限时 MySQL 对账移除回补结果。成片和物料混合库继续用原 MySQL 流程。
 
 ## 历史回补
@@ -78,10 +78,10 @@ cd /data/rd/dingqingguo01/algo-xwsem
 
 ```bash
 read -rp '本次导出批次 ID ' batch
-./tools/5090/mysql.sh sync --batch "$batch" --publish --no-report
+./tools/5090/mysql.sh sync --batch "$batch"
 ```
 
-不加 `--no-report` 时同时生成日报。两个机器都使用同一套发布格式。不要把含删除事件的增量清单交给普通 `xwsem run`。首次使用底层命令建立成片和物料混合库时，后续导出维持相同种类和授权选择。只有成片参加重复度评测。
+默认同时生成日报，加 `--no-report` 跳过。两个机器都使用同一套发布格式。不要把含删除事件的增量清单交给普通 `xwsem run`。首次使用底层命令建立成片和物料混合库时，后续导出维持相同种类和授权选择。只有成片参加重复度评测。
 
 ### MySQL 变更窗口
 
@@ -119,7 +119,7 @@ read -rp '本次导出批次 ID ' batch
 | `removed` | 从有效库移出的原有行 |
 | `queries` | 本次参加评测的新增或特征变化的成片数 |
 
-启用评测且 `queries>0` 时，命令结果中的 `reports` 给出本机绝对路径。打开 `history/business_report.html` 查看与有效历史的对比。比较范围排除了已删除行、被替换的旧版本与本批待评成片。新增 ID 即使命中旧文件缓存，仍会参加评测。加上 `--compare-daily` 后，另在 `within/` 输出同批互评报告。两份报告分别统计，不应直接相加。没有待评成片时不生成空报告。
+启用评测且 `queries>0` 时，命令结果中的 `reports` 给出本机绝对路径。打开 `history/business_report.html` 查看与有效历史的对比。比较范围排除了已删除行、被替换的旧版本与本批待评成片。新增 ID 即使命中旧文件缓存，仍会参加评测。只与同授权域历史库比较，覆盖域内所有已授权专辑。按[报告发布流程](phase1-tencent-cloud-5090.md#从-cos-按批次或素材-id-读取)独立上传报告。没有待评成片时不生成空报告。
 
 原有评测命令以及 `FeatureReader`、专项任务的 `--input` 均可直接读取库目录。评测将按命令开始时确定的索引读取有效行。以下命令在提交后复查一条当前成片，查询范围包含本批其他已入库素材。
 
@@ -142,4 +142,4 @@ ZYB_CLUSTER_TYPE=docker xwsem compact --library /data/xwsem/library --part-rows 
 
 ## 6. 本地验证
 
-运行 `python -m unittest discover -s tests -v`。[每日同步测试](../tests/test_sync.py) 用 SQLite 字典游标执行导出 SQL，模型和 COS 使用替身。覆盖新增 10 条与历史 1,000 条、同秒分页、跨专辑、删除、空批、同批互评、重试和 CPU 整理。上线前在内网只读副本和腾讯云 5090 上按小专辑做一次全量及两次增量试跑，核对 MySQL 查询计划、原片读量、实际 GPU 吞吐、报告和 COS 权限。
+运行 `python -m unittest discover -s tests -v`。[每日同步测试](../tests/test_sync.py) 用 SQLite 字典游标执行导出 SQL，模型和 COS 使用替身。覆盖新增 10 条与历史 1,000 条、同秒分页、跨专辑、删除、空批、排除同批、重试和 CPU 整理。上线前在内网只读副本和腾讯云 5090 上按小专辑做一次全量及两次增量试跑，核对 MySQL 查询计划、原片读量、实际 GPU 吞吐、报告和 COS 权限。

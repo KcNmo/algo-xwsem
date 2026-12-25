@@ -25,7 +25,7 @@ def record(aid, *, cid=None, missing=(), sim=1.0, values=None, offer=None, **met
             v = np.zeros(dim, np.float16)
             v[:2] = [x, np.sqrt(1 - x * x)]
             vectors[key] = v
-    facts = dict(content_id=cid or aid, fields=validate(fields),
+    facts = dict(content_id=cid or aid, fields=validate(fields, version=1),
                  script=None if "script" in missing else "模拟口播")
     return row, dict(feature_id=digest([facts, sim, values, list(missing)]), facts=facts, vectors=vectors)
 
@@ -51,10 +51,10 @@ def demo(root):
         record("A", cid="original", sim=.95, available_from=10, offer="免费领取"),
         record("B", sim=.95, values={"video": .19, "presentation": .2}, available_from=30),
         record("C", sim=.96, missing=("script",), available_from=40),
-        record("A2", cid="original", sim=.95, available_from=50, offer="免费领取"),
+        record("A2", album_id="8", cid="original", sim=.95, available_from=50, offer="免费领取"),
         record("D", sim=.42, available_from=60),
         record("future", available_from=110),
-        record("other", album_id="8", available_from=10),
+        record("other", scope_id="other", album_id="8", available_from=10),
         record("Q", available_from=5),
     ])
 

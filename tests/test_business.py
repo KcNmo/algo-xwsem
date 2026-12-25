@@ -70,8 +70,17 @@ class BusinessReportTest(unittest.TestCase):
         self.assertEqual(items[0]["action"], "special")
         self.assertEqual(items[1]["action"], "variant")
         self.assertIn("同脚本重拍", items[1]["types"])
-        self.assertIn("同案例改写", items[8]["types"])
-        self.assertEqual(items[9]["types"], ["同卖点不同创意"])
+        self.assertIn("同教学方法不同案例", items[2]["types"])
+        self.assertEqual(items[8]["types"], ["同案例不同讲解"])
+        self.assertEqual(items[9]["types"], ["同卖点不同创意", "同知识点不同创意"])
+        self.assertIn("跨学科创意复用", items[10]["types"])
+        self.assertIn("同痛点不同解决方案", items[13]["types"])
+        self.assertEqual(rows[8]["教育重复类型（供复核）"], "同案例不同讲解")
+        self.assertEqual(rows[2]["教学方法对比"], "部分重合")
+        self.assertEqual(rows[2]["知识点对比"], "不同")
+        self.assertEqual(rows[10]["对照学科"], "数学")
+        self.assertEqual(rows[12]["对照模型摘要"], "—")
+        self.assertIn("公交车", rows[12]["模型摘要"])
         self.assertEqual(items[10]["action"], "review")
         self.assertEqual(items[10]["mode"], "画面与内容")
         self.assertEqual(items[12]["eligible"], 0)
@@ -81,6 +90,8 @@ class BusinessReportTest(unittest.TestCase):
         self.assertEqual(rows[6]["相似历史素材数"], "—")
         manifest = snapshot.read(self.out / "manifest.json")
         self.assertEqual(manifest["business"]["levels"], dict(high=3, exact=1, low=3, partial=5, unknown=2))
+        self.assertEqual(manifest["batch_stats"], dict(total=14, evaluated=12, repeated=4,
+                         coverage_rate=12/14, repeated_rate=4/14, evaluated_repeated_rate=4/12))
         self.assertEqual(sum(manifest["business"]["actions"].values()), len(items))
         for name in ("business_report.html", "business_summary.csv", "summary.csv", "details.jsonl"):
             self.assertEqual(sha(self.out / name), manifest["checksums"][name])
@@ -89,7 +100,17 @@ class BusinessReportTest(unittest.TestCase):
         demo(self.root)
         item, = self.run_report(top_k=1, block_size=1)
         self.assertEqual((item["eligible"], item["evaluated"], item["hits"], item["files"]), (5, 4, 2, 1))
+        self.assertEqual((item["hit_rate"], item["file_rate"]), (.5, 1/3))
+        self.assertEqual(item["breakdown"][:3], [[2, 4, .5], [1, 3, 1/3], [1, 1, 1.]])
+        row, = csv_rows(self.out)
+        self.assertEqual(row["全库综合命中数"], "2")
+        self.assertEqual(row["专辑内综合可比数"], "3")
+        self.assertEqual(float(row["跨专辑综合命中比例"]), 1.)
+        self.assertEqual(row["跨专辑画面与内容命中比例"], "—")
         self.assertEqual(item["reference"], "A")  # C has a higher visual score but no speech.
+        self.assertIsNone(item["model_summary"])
+        self.assertIsNone(item["ref_model_summary"])
+        self.assertEqual({r["status"] for r in item["education_rows"]}, {"unknown"})
         self.assertIn("免费领取", item["summary"])
         self.assertIn("9.9元", item["summary"])
         self.assertIn("缺少可用口播", "".join(item["notes"]))
@@ -106,6 +127,7 @@ class BusinessReportTest(unittest.TestCase):
         self.assertEqual((row["level"], row["action"], row["reference"]), ("exact", "skip", "a"))
         self.assertEqual(row["basis"], "同一文件")
         self.assertEqual((row["hits"], row["files"]), (1, 1))
+        self.assertEqual((row["evaluated"], row["hit_rate"]), (2, .5))
 
     def test_missing_speech_separate_and_uncertain_low_needs_review(self):
         write(self.q, [record("q"), record("q", version="2", missing=("script",))])
@@ -119,7 +141,7 @@ class BusinessReportTest(unittest.TestCase):
         self.assertNotEqual(full["version"], visual["version"])
 
     def test_missing_reference_missing_time_and_unavailable_offer(self):
-        write(self.q, [record("q", available_from=10), record("other", album_id="8")])
+        write(self.q, [record("q", available_from=10), record("other", album_id="8", scope_id="private")])
         old = record("h", sim=.94, available_from=8)
         old[1]["facts"]["fields"]["conversion"]["offer"] = None
         write(self.h, [old, record("late"), record("other-h", album_id="8", missing=("script",))])

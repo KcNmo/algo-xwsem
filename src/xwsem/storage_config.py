@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
-from .resources import ROOT
+from .resources import config_path
 
 
 def _seconds(value):
@@ -67,11 +67,7 @@ def _zos(section, source, output):
 
 
 def settings():
-    override = os.getenv("XWSEM_STORAGE_CONFIG")
-    path = Path(override) if override else ROOT / "configs/storage.json"
-    if not override and not path.exists():
-        path = ROOT / "configs/storage.example.json"
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw = json.loads(config_path("storage").read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError("存储配置必须为 JSON 对象")
     integrations = raw.get("integrations", raw)

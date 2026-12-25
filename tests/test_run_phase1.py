@@ -123,18 +123,21 @@ class LauncherTest(unittest.TestCase):
         snapshot.save(summary, dict(info, cutoff_s=info["cutoff_s"] + 1))
         self.assertIn("摘要校验失败", self.launch("resume", fail=True))
         snapshot.save(summary, info)
-        output = self.launch("resume", "--local-media", "media files")
+        output = self.launch("resume", "--to", "report", "--local-media", "media files")
         self.assertIn("开始 full", output)
         self.assertNotIn("开始 models", output)
         self.assertEqual(part.stat().st_mtime_ns, modified)
         original = state.read_bytes()
         report, = (self.data / "reports").glob("dt=*/*/business_report.html")
-        self.assertIn("复用已校验的报告", self.launch("resume"))
+        self.assertIn("复用已校验的报告", self.launch("resume", "--to", "report"))
         self.assertEqual(state.read_bytes(), original)
-        self.launch("report", "--query-id", "102")
+        self.launch("--query-id", "102", "--local-only", via="evaluate")
         self.assertEqual(len(list(report.parent.parent.iterdir())), 2)
+        self.launch("--query-id", "101", "--query-id", "102", "--local-only", via="evaluate")
+        manifests = list(report.parent.parent.glob("*/manifest.json"))
+        self.assertEqual(sorted(snapshot.read(x)["queries"] for x in manifests), [1, 1, 2])
         report.write_text("corrupted")
-        self.assertIn("报告校验失败", self.launch("report", fail=True))
+        self.assertIn("报告校验失败", self.launch("report", "--local-only", fail=True))
         self.assertIn("sync.json", self.launch("status"))
 
     def test_missing_inputs_options_and_lock(self):
@@ -225,7 +228,7 @@ def stream(method, url, **kw):
             delta = artifacts.export_daily()
         with chdir(self.root), patch("tools.export_snapshot.snapshot_cursor", side_effect=AssertionError):
             self.assertEqual(artifacts.export_daily(), delta)
-        self.launch("sync", "--batch", delta.stem, "--local-media", "media files", via="mysql")
+        self.launch("sync", "--batch", delta.stem, "--local-only", "--local-media", "media files", via="mysql")
         self.assertEqual(snapshot.read(state)["last_success_s"], 200)
         self.launch("init")
         self.assertEqual(snapshot.read(state)["last_success_s"], 200)
@@ -233,7 +236,7 @@ def stream(method, url, **kw):
         with patch("tools.export_snapshot.snapshot_cursor", return_value=nullcontext(self.job.exporter.cur)), \
                 redirect_stderr(io.StringIO()), patch("time.time", return_value=300):
             artifacts.export_daily()
-        self.assertIn("重试已冻结", self.launch("daily", "--local-media", "media files", via="mysql"))
+        self.assertIn("重试已冻结", self.launch("daily", "--local-only", "--local-media", "media files", via="mysql"))
         self.assertEqual(snapshot.read(state)["last_success_s"], 300)
         self.assertEqual(history.read_bytes(), original)
         history.write_bytes(original + b"\n")
@@ -261,7 +264,7 @@ def stream(method, url, **kw):
         self.assertIn(str(self.data), self.launch("status"))
 
     def test_fixed_start_and_end_dates_on_both_hosts(self):
-        config = ROOT / "configs/export.defaults.json"
+        config = ROOT / "configs/defaults/export.json"
         self.job.db.execute("UPDATE tblXwFinishedVideo SET create_time=1796745600 WHERE id IN (1,2)")
         with (patch.object(artifacts.exporter, "CONFIG", config),
               patch("tools.export_snapshot.snapshot_cursor", side_effect=lambda _: nullcontext(self.job.exporter.cur)),
@@ -278,7 +281,7 @@ def stream(method, url, **kw):
         self.assertEqual(state["last_success_s"], 1796745610)
 
     def test_uda_update_and_backfill_share_one_root(self):
-        env = dict(XWSEM_EXPORT_CONFIG=str(ROOT / "configs/export.defaults.json"))
+        env = dict(XWSEM_EXPORT_CONFIG=str(ROOT / "configs/defaults/export.json"))
         rows = [video(1, "2026-12-09"), video(2, "2026-12-08")]
         partition(self.data, "20261220", rows)
         local = ["--local-only", "--local-media", "media files"]
@@ -322,7 +325,7 @@ def stream(method, url, **kw):
 
     def test_csv_launcher_bootstraps_without_daily_source(self):
         self.use_uda_driver()
-        env = dict(XWSEM_EXPORT_CONFIG=str(ROOT / "configs/export.defaults.json"))
+        env = dict(XWSEM_EXPORT_CONFIG=str(ROOT / "configs/defaults/export.json"))
         path = self.root / "空库 首次.csv"
         row = video(1, "2026-10-02")
         path.write_bytes(csv_bytes(row))
@@ -347,7 +350,7 @@ def stream(method, url, **kw):
         self.assertEqual(snapshot.read(self.data / "library" / current["release"])["rows"], 2)
 
     def test_import_local_and_cos_commands(self):
-        env = dict(XWSEM_EXPORT_CONFIG=str(ROOT / "configs/export.defaults.json"))
+        env = dict(XWSEM_EXPORT_CONFIG=str(ROOT / "configs/defaults/export.json"))
         rows = [video(1, "2026-12-09"), video(2, "2026-10-02"), video(3, "2026-10-02")]
         partition(self.data, "20261220", rows)
         local = ["--local-only", "--local-media", "media files"]
@@ -362,7 +365,10 @@ def stream(method, url, **kw):
         preview = self.launch("--input", str(path), "--dry-run", via="csv", **env)
         self.assertIn('"check_media":1', preview)
         self.assertFalse((self.data / "imports").exists())
-        self.launch("import", "--input", str(path), *local, via="csv", **env)
+        self.launch("import", "--with-report", "--input", str(path), *local, via="csv", **env)
+        result = snapshot.read(self.data / "state/sync.json")
+        detail = snapshot.read(Path(result["reports"]) / "history/details.jsonl")
+        self.assertEqual(detail["eligible_ids"], 1)
         self.assertIn("已提交 CSV 批次 1", self.launch("status", **env))
         env.update(XWSEM_COS_SECRET_ID="reader", XWSEM_COS_SECRET_KEY="test-only")
         (self.root / "part.csv").write_bytes(csv_bytes(rows[1], rows[2]))
@@ -420,7 +426,11 @@ class CosS3Client:
         target = self.out / Key
         if not target.exists():
             raise Absent()
-        return {"Body": SimpleNamespace(get_raw_stream=lambda: BytesIO(target.read_bytes()))}
+        content = target.read_bytes()
+        if "Range" in kw:
+            first, last = map(int, kw["Range"].removeprefix("bytes=").split("-"))
+            content = content[first:last + 1]
+        return {"Body": SimpleNamespace(get_raw_stream=lambda: BytesIO(content)), "ETag": "existing"}
 """)
         self.launch("update", "--offline-models", "--preexported", "--local-media", "media files",
                     "--cos-only", XWSEM_OUTPUT_SECRET_ID="test", XWSEM_OUTPUT_SECRET_KEY="test-only")
@@ -434,3 +444,14 @@ class CosS3Client:
         for target in bucket.rglob("*"):
             if target.is_file():
                 self.assertEqual(target.read_bytes(), (self.data / target.relative_to(bucket)).read_bytes())
+        env = dict(XWSEM_OUTPUT_SECRET_ID="test", XWSEM_OUTPUT_SECRET_KEY="test-only",
+                   PYTHONPATH=str(self.root) + os.pathsep + self.env["PYTHONPATH"])
+        self.launch("--query-id", "101", "--query-id", "102", "--cos-only", via="evaluate", **env)
+        reports = bucket / "reports"
+        item = snapshot.read(reports / "assets/101/latest.json")
+        self.assertEqual(item["items"][0]["ranges"]["global"]["evaluated_ids"], 2)
+        self.assertFalse((reports / "latest.json").exists())
+        self.launch("get", "--asset-id", "101", via="evaluate", **env)
+        self.launch("get", "--asset-id", "102", "--detail", via="evaluate", **env)
+        self.launch("get", "--batch-id", item["batch_id"], via="evaluate", **env)
+        self.assertEqual(snapshot.read(bucket / "library/latest.json"), head)

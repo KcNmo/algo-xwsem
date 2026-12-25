@@ -1,0 +1,77 @@
+{
+  "marketing": {
+    "audience": "小学三至六年级学生家长",
+    "pain": "孩子读不懂应用题的题意",
+    "product": "小学数学思维课程",
+    "feature": "图形化应用题教学",
+    "benefit": "孩子能够独立解决应用题"
+  },
+  "creative": {
+    "creative_idea": "通过孩子反过来教妈妈解题的角色反转制造反差",
+    "mechanism": "画线段图来展示复杂的数量关系",
+    "proof_method": [
+      "现场演示",
+      "效果对比"
+    ],
+    "proof_case": "用鸡兔同笼问题演示画图解法"
+  },
+  "narrative": {
+    "hook_type": [
+      "亲子冲突",
+      "制造悬念"
+    ],
+    "hook_content": "妈妈因孩子反复答错而焦虑",
+    "story_structure": [
+      "辅导时发生冲突",
+      "孩子画图解题",
+      "妈妈认可",
+      "推荐课程"
+    ]
+  },
+  "presentation": {
+    "creative_format": [
+      "亲子情景短剧",
+      "教学演示"
+    ],
+    "persona": "母亲与小学生，孩子担任讲解者",
+    "setting": "家庭书房",
+    "visual_style": "真人实拍，穿插板书特写"
+  },
+  "conversion": {
+    "cta": "点击链接领取课程",
+    "offer": "9.9元领取10节体验课"
+  },
+  "general": {
+    "summary": "孩子反过来教妈妈画线段图解鸡兔同笼题，展示小学数学思维课的图形化解题方法。",
+    "keywords": [
+      "小学数学",
+      "应用题",
+      "鸡兔同笼",
+      "线段图",
+      "亲子角色反转"
+    ],
+    "product_type": "思维课程"
+  },
+  "education": {
+    "education_stage": [
+      "小学"
+    ],
+    "grades": [
+      "三年级",
+      "四年级",
+      "五年级",
+      "六年级"
+    ],
+    "subjects": [
+      "数学"
+    ],
+    "knowledge_points": [
+      "鸡兔同笼",
+      "数量关系"
+    ],
+    "teaching_methods": [
+      "画线段图",
+      "学生反向讲解"
+    ]
+  }
+}

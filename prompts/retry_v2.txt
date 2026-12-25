@@ -1,0 +1,1 @@
+请重新提取并仅输出合法 JSON。核对 marketing、creative、narrative、presentation、conversion、general、education 七组全部 26 个键。数组按规定去重和限长，枚举逐字匹配。压缩冗余文本，保留关键数字和条件，无依据保留键并填 null。

@@ -1,5 +1,6 @@
 """DMP 私有上传、双通道回读和水位提交。所有对象均在内存中。"""
 from contextlib import nullcontext, redirect_stdout
+import hashlib
 import importlib.util
 import io
 import os
@@ -33,19 +34,25 @@ class Bucket:
 
     def put_object(self, Bucket, Key, Body, **options):
         if (Bucket != "zyb-toufang-dmp-1253445850" or options.get("ACL") != "private"
-                or not options.get("EnableMD5") or (options.get("ForbidOverwrite") != "true" and not Key.endswith("/library/latest.json"))):
+                or not options.get("EnableMD5") or (options.get("ForbidOverwrite") != "true" and not Key.endswith("/latest.json"))):
             raise AssertionError("非预期的上传参数")
+        if Key in self.objects and "/reports/" in Key and options.get("ForbidOverwrite") != "true":
+            assert options["IfMatch"] == hashlib.sha256(self.objects[Key]).hexdigest()
         if Key in self.objects and options.get("ForbidOverwrite") == "true":
             raise Exists()
         self.objects[Key] = Body.read()
 
-    def get_object(self, Bucket, Key):
+    def get_object(self, Bucket, Key, Range=None):
         if Key not in self.objects:
             raise Missing()
         payload = self.objects[Key]
+        if Range:
+            start, end = map(int, Range.removeprefix("bytes=").split("-"))
+            payload = payload[start:end + 1]
         if self.corrupt and Key.endswith(self.corrupt):
             payload = b"!" + payload[1:]
-        return {"Body": SimpleNamespace(get_raw_stream=lambda: io.BytesIO(payload))}
+        return {"Body": SimpleNamespace(get_raw_stream=lambda: io.BytesIO(payload)),
+                "ETag": hashlib.sha256(payload).hexdigest()}
 
 
 class StorageTest(unittest.TestCase):

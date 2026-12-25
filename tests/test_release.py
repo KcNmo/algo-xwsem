@@ -14,6 +14,7 @@ from tests import test_storage, test_sync
 from tools import batches, phase1_artifacts
 from xwsem import snapshot
 from xwsem.features.index import Library
+from xwsem.evaluation.publish import lookup, publish_report
 from xwsem.features.reader import lines
 from xwsem.features.release import pointer, verify_release
 from xwsem.features.sync import compact, migrate_library, publish_current, restore_state
@@ -44,11 +45,14 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse((self.lib / "daily").exists())
         self.assertFalse(list(self.lib.rglob("failures.jsonl")))
         self.assertEqual(len(list(self.lib.glob("features/base/*/*/video.npy"))), 1)
+        self.assertIn("schemas/understanding_v2.json", verify_release(self.lib, base)["schemas"])
+        self.assertIn("schemas/facts_v2.json", verify_release(self.lib, base)["schemas"])
         registry = Registry().with_resources((p.name, Resource.from_contents(snapshot.read(p)))
                                              for p in (self.lib / "schemas").glob("*.json"))
 
         def check(name, row):
-            schema = snapshot.read(self.lib / f"schemas/{name}_v1.json")
+            version = 2 if name == "facts" else 1
+            schema = snapshot.read(self.lib / f"schemas/{name}_v{version}.json")
             Draft202012Validator.check_schema(schema)
             Draft202012Validator(schema, registry=registry).validate(row)
 
@@ -151,9 +155,13 @@ class ReleaseTest(unittest.TestCase):
             phase1_artifacts.report("101")
             self.assertFalse(self.remote.objects)
             phase1_artifacts.report("101", "1")
-        self.assertEqual(len(self.remote.objects), 5)
-        self.assertTrue(all(k.startswith("xwsem/reports/dt=19700101/") for k in self.remote.objects))
-        self.assertTrue(list(self.remote.objects)[-1].endswith("manifest.json"))
+        one = lookup(asset_id="101")
+        batch = lookup(batch_id=one["batch_id"])
+        self.assertEqual(batch["report_id"], one["report_id"])
+        self.assertEqual(one["items"][0]["query"]["asset_id"], "101")
+        self.assertIn("xwsem/reports/" + batch["manifest"], self.remote.objects)
+        self.assertEqual(len(batch["checksums"]), 4)
+        self.assertNotIn("xwsem/reports/latest.json", self.remote.objects)
         self.assertEqual(snapshot.read(self.lib / "latest.json"), pointer(first))
 
     def test_legacy_migration_without_media(self):
@@ -202,3 +210,84 @@ class ReleaseTest(unittest.TestCase):
         (self.lib / verify_release(self.lib, state)["changes"]).write_text("corrupt")
         with self.assertRaisesRegex(ValueError, "变更清单"):
             Library(self.lib).verify()
+
+    def test_report_republish_after_failure_and_stale_pointer(self):
+        self.job.init(publish_prefix="xwsem")
+        self.job.db.execute("UPDATE tblXwFinishedVideo SET file_pid='new',update_time=150 WHERE id=1")
+        first_path = self.job.export()
+        self.remote.corrupt = "/business_summary.csv"
+        with self.assertRaisesRegex(RuntimeError, "特征库已提交"):
+            self.job.apply(first_path, publish_prefix="xwsem")
+        first = snapshot.read(self.job.state)
+        self.assertEqual(first["last_success_s"], 200)
+        self.assertEqual(Library(self.lib).verify()["rows"], 4)
+        self.assertFalse(any(k.startswith("xwsem/reports/") and k.endswith("latest.json")
+                             for k in self.remote.objects))
+        self.remote.corrupt = None
+        self.job.job.calls.clear()
+        folder = Path(first["reports"]) / "history"
+        posted = publish_report(folder)
+        self.assertEqual(lookup()["batch_id"], first["batch_id"])
+        self.assertEqual(lookup(asset_id="101")["report_id"], posted["report_id"])
+        self.assertEqual(lookup(batch_id=first["batch_id"])["batch_stats"]["total"], 1)
+        self.assertEqual(publish_report(folder)["report_id"], posted["report_id"])
+        self.assertFalse(self.job.job.calls)
+        self.job.db.execute("UPDATE tblXwFinishedVideo SET file_pid='third',update_time=250 WHERE id=1")
+        next_batch = self.job.apply(self.job.export(300), publish_prefix="xwsem")
+        latest = lookup()
+        self.assertEqual(latest["batch_id"], next_batch["batch_id"])
+        self.assertEqual(latest["previous_release"], posted["release"])
+        publish_report(folder)
+        self.assertEqual(lookup(), latest)
+        self.assertEqual(lookup(asset_id="101")["batch_id"], next_batch["batch_id"])
+        self.assertEqual(lookup(batch_id=first["batch_id"])["report_id"], posted["report_id"])
+        self.assertEqual(json.loads(self.remote.objects["xwsem/library/latest.json"]), pointer(next_batch))
+
+    def test_scoped_asset_keys_and_batch_query_exclusions(self):
+        from xwsem.evaluation.publish import asset_key
+        from xwsem.evaluation.report import evaluate
+        self.job.init()
+        self.assertNotEqual(asset_key("101"), asset_key("101", "scopeA"))
+        self.assertNotIn("../", asset_key("../path", "scope/a"))
+        out = self.root / "queries"
+        evaluate(self.lib, self.lib, out, selected=["101", "102"], write_pairs=True, batch_size=1)
+        receipt = publish_report(out)
+        rows = list(lines(out / "details.jsonl"))
+        for aid in ("101", "102"):
+            item, = lookup(asset_id=aid, detail=True)["items"]
+            self.assertEqual(item["ranges"]["global"]["evaluated_ids"], 2)
+            self.assertEqual(item["query"]["asset_id"], aid)
+            self.assertEqual(item["detail"], rows[item["line"] - 1])
+            detail = item["detail"]
+            self.assertEqual(item["general"]["summary"], detail["query_fields"]["general"]["summary"])
+            self.assertEqual(item["education"]["subjects"], ["数学"])
+            self.assertEqual(item["education_labels"], detail["education_labels"])
+            ref = (detail["matches"]["same_file"] or detail["matches"][detail["primary_mode"]])[0]
+            self.assertEqual(item["reference"]["history"], ref["history"])
+            self.assertEqual(item["reference"]["general"], ref["fields"]["general"])
+            self.assertEqual(item["reference"]["education"], ref["fields"]["education"])
+            self.assertEqual(item["reference"]["education_comparison"]["subjects"]["status"], "same")
+            self.assertNotIn("detail", lookup(asset_id=aid)["items"][0])
+        self.remote.corrupt = "/details.jsonl"
+        with self.assertRaisesRegex(ValueError, "摘要校验失败"):
+            lookup(asset_id="102", detail=True)
+        self.remote.corrupt = None
+        with self.assertRaisesRegex(ValueError, "未找到"):
+            lookup(asset_id="101", scope_id="scopeA")
+        self.remote.objects["xwsem/reports/" + asset_key("101", "scopeA")] = self.remote.objects[
+            "xwsem/reports/" + asset_key("101")]
+        with self.assertRaisesRegex(ValueError, "授权域不符"):
+            lookup(asset_id="101", scope_id="scopeA", detail=True)
+        self.assertFalse(any(key.endswith("pairs.jsonl") for key in self.remote.objects))
+        stored = json.loads(self.remote.objects["xwsem/reports/" + receipt["manifest"]])
+        self.assertEqual(stored["education_version"], 1)
+        for name in ("summary.csv", "business_summary.csv", "business_report.html"):
+            obj = "xwsem/reports/" + receipt["manifest"].removesuffix("manifest.json") + name
+            self.assertEqual(self.remote.objects[obj], (out / name).read_bytes())
+            self.assertIn(item["general"]["summary"].encode(), self.remote.objects[obj])
+        self.assertNotIn("pairs.jsonl", stored["checksums"])
+        self.assertEqual(stored["dtype"], "float16")
+        self.assertEqual(sum(stored["dims"].values()), 1536)
+        (out / "details.jsonl").write_text("invalid")
+        with self.assertRaisesRegex(ValueError, "校验失败"):
+            publish_report(out)

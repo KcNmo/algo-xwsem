@@ -4,7 +4,7 @@
 
 ## 成片创建日期
 
-默认处理**北京时间 2026-12-09 至 2026-12-23** 创建的成片，含首尾两天。这是截至 2026-12-23 的 15 个完整自然日，日期固定，后续运行不滚动。[手动 UDA SQL](xwsem-finished-snapshot-range.spark.sql) 使用同一范围，每日 UDA 全量任务不受影响。导出机和 5090 使用相同的日期设置。按优先级读取 `XWSEM_EXPORT_CONFIG` 指向的文件、`configs/export.json` 或[无凭据默认配置](../configs/export.defaults.json)。已有本机配置时，在顶层加入以下字段，保留其他设置。
+默认处理**北京时间 2026-12-09 至 2026-12-23** 创建的成片，含首尾两天。这是截至 2026-12-23 的 15 个完整自然日，日期固定，后续运行不滚动。[手动 UDA SQL](xwsem-finished-snapshot-range.spark.sql) 使用同一范围，每日 UDA 全量任务不受影响。导出机和 5090 使用相同的日期设置。按优先级读取 `XWSEM_EXPORT_CONFIG` 指向的文件、`configs/export.json` 或[无凭据默认配置](../configs/defaults/export.json)。已有本机配置时，在顶层加入以下字段，保留其他设置。
 
 ```json
 {
@@ -66,7 +66,7 @@ umask 077
 mkdir -p data
 ```
 
-[默认配置](../configs/export.defaults.json)不含数据库连接信息。两个导出脚本共用同一套设置。在导出机上通过环境变量或本地配置提供主机、库名和只读账号，再通过凭据管理工具注入 `XWSEM_DB_PASSWORD`，也可在 Bash 或 Zsh 下执行以下命令后输入密码。
+[默认配置](../configs/defaults/export.json)不含数据库连接信息。两个导出脚本共用同一套设置。在导出机上通过环境变量或本地配置提供主机、库名和只读账号，再通过凭据管理工具注入 `XWSEM_DB_PASSWORD`，也可在 Bash 或 Zsh 下执行以下命令后输入密码。
 
 ```bash
 read -rs XWSEM_DB_PASSWORD
@@ -87,7 +87,7 @@ python tools/export_snapshot.py --check-db --kind finished
 **用文件提供密码**时，先创建 Git 忽略的本机副本，再添加顶层 `db` 对象，填写上表字段。GPU 机仅需范围配置。
 
 ```bash
-cp -n configs/export.defaults.json configs/export.json
+cp -n configs/defaults/export.json configs/export.json
 chmod 600 configs/export.json
 # 填好本地副本中的 db.password 后执行
 python tools/export_snapshot.py --check-db --kind finished
@@ -96,7 +96,7 @@ python tools/export_review.py --check-db
 
 `--config` 指向完整替代文件，每次调用均需指定。旧配置不含 `db` 时仍可完全通过环境变量连接。导出摘要不含连接参数，发布包也不包含 `configs/export.json`。
 
-**范围由数据库可见性和专辑授权共同决定。** 程序无法从数据库登录名推断 xwmis 用户、文件夹或团队权限。只在获准读取全部目标专辑或使用受限视图时使用 `--all-albums`。账号看得到其他专辑时，使用 `--albums 12 13` 指定已获完整授权的专辑，或复制 [export.defaults.json](../configs/export.defaults.json) 到 `data/export.local.json`，将 `allowed_album_ids` 改为 `["12","13"]`，每次传入 `--config data/export.local.json`。12 和 13 仅为示例。文件夹级权限须先在数据源限制。
+**范围由数据库可见性和专辑授权共同决定。** 程序无法从数据库登录名推断 xwmis 用户、文件夹或团队权限。只在获准读取全部目标专辑或使用受限视图时使用 `--all-albums`。账号看得到其他专辑时，使用 `--albums 12 13` 指定已获完整授权的专辑，或复制 [默认导出配置](../configs/defaults/export.json) 到 `data/export.local.json`，将 `allowed_album_ids` 改为 `["12","13"]`，每次传入 `--config data/export.local.json`。12 和 13 仅为示例。文件夹级权限须先在数据源限制。
 
 - `allowed_album_ids` 默认 null，表示没有额外的本地限制。指定列表后，自动模式只读取列表中的有效专辑，显式越界请求会报错。空列表和重复 ID 被拒绝。
 - 视频及审核命令都读取 `tblXwAlbum.id` 和 `deleted`，只选未删除的专辑。显式请求含无效专辑时终止，避免静默缺行。

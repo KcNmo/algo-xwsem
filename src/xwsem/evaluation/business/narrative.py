@@ -1,4 +1,5 @@
 """业务文案只引用已知事实。修改方向单列，不把模型表述差异当成制作记录。"""
+from ..education import comparison_rows, model_summary
 from .comparison import compare
 from .decision import LEVELS, decide
 
@@ -61,12 +62,36 @@ def edit_tips(level, action, labels, rows):
     return tips[:3] or [("优先", "先明确本次要验证的差异，其他要素尽量保持一致。")]
 
 
+def education_note(rows, ref):
+    if not ref:
+        return "没有可用的历史对照片，仅展示本片信息。"
+    comparable = {r["key"]: r for r in rows if r["status"] != "unknown"}
+    if not comparable:
+        return "双方可比的属性信息不足，无法判断重合情况。"
+    # 只引用同一候选的字段原值。没有共同标签不代表概念一定不同。
+    order = ("knowledge_points", "teaching_methods", "subjects", "education_stage", "grades", "product_type", "keywords")
+    known = [comparable[k] for k in order if k in comparable]
+    common = [r["name"] + "“" + "、".join(r["shared"][:2]) + "”" for r in known if r["shared"]]
+    sentences = ["两条素材共有" + "、".join(common[:2]) + "。"] if common else []
+    different = [r for r in known if r["status"] == "different"]
+    if different:
+        row = different[0]
+
+        def display(value):
+            return "、".join(value) if isinstance(value, list) else value
+
+        sentences.append(f'{row["name"]}不同，本片为“{display(row["current"])}”，'
+                         f'历史片为“{display(row["old"])}”。')
+    return "".join(sentences)
+
+
 def business_item(item, rules, config):
     level, action, types, ref = decide(item, rules, config)
     mode, metrics = item["primary_mode"], item["metrics"]
     main = metrics[mode]
     counts = metrics["same_file"] if level == "exact" else main
     fields = item["query_fields"]
+    attributes = comparison_rows(fields, ref)
     rows = compare(fields, ref, rules)
     overlap, change, text = describe(level, rows)
     notes = []
@@ -88,12 +113,16 @@ def business_item(item, rules, config):
     subject = (fields["creative"]["creative_idea"] or fields["narrative"]["hook_content"]
                or fields["marketing"]["product"] or "暂无主题描述")
     return dict(asset=q["asset_id"], version=q["version"], album=q["album_id"], subject=subject,
+                model_summary=model_summary(fields), ref_model_summary=model_summary(ref["fields"]) if ref else None,
+                education_types=[config["labels"][k] for k in ref.get("education_labels", [])] if ref else [],
+                education_rows=attributes, education_note=education_note(attributes, ref),
                 level=level, grade=LEVELS[level], types=types, action=action, advice=config["actions"][action],
                 guide=config["guidance"][action], overlap=overlap, change=change, summary=text, notes=notes,
                 mode="画面与内容" if mode == "visual_context" else "含口播的综合对比",
-                eligible=item["eligible_ids"], evaluated=main["evaluated_ids"],
+                eligible=item["eligible_ids"], evaluated=counts["evaluated_ids"],
                 hits=counts["high_ids"] if counts["evaluated_ids"] else None,
                 files=counts["high_files"] if counts["evaluated_ids"] else None,
                 reference=ref["history"]["asset_id"] if ref else None,
+                ref_album=ref["history"]["album_id"] if ref else None,
                 ref_version=ref["history"]["version"] if ref else None,
                 rows=rows, tips=edit_tips(level, action, ref["labels"] if ref else [], rows))

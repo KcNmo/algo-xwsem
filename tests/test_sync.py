@@ -89,7 +89,7 @@ class DailyTest(unittest.TestCase):
                 VALUES(5,105,'A',120,120),(6,106,'F',120,120);
         """)
         out = self.export()
-        result = self.apply(out, compare_daily=True)
+        result = self.apply(out)
         self.assertNotEqual(baseline["index_id"], result["index_id"])
         self.assertEqual(result["rows"], 5)
         self.assertEqual(result["stats"]["metadata"], 1)
@@ -105,8 +105,7 @@ class DailyTest(unittest.TestCase):
         match = next(r for r in history if r["query"]["asset_id"] == "105")
         self.assertEqual(match["metrics"]["same_file"]["high_ids"], 1)
         self.assertEqual(match["matches"]["same_file"][0]["history"]["version"], "2")
-        for r in lines(self.lib / result["reports"] / "within/details.jsonl"):
-            self.assertEqual(r["eligible_ids"], 2)
+        self.assertFalse((self.lib / result["reports"] / "within").exists())
         self.assertTrue(self.apply(out)["replay"])
         self.assertEqual(len(self.job.downloads), 3)
         self.assertEqual(old.verify()["rows"], 4)
@@ -179,7 +178,21 @@ class DailyTest(unittest.TestCase):
             self.db.execute("UPDATE tblXwFinishedVideo SET update_time=101 WHERE id=2")
             self.apply(self.export())
         self.assertEqual(self.job.downloads, ["A"])
-        self.assertEqual(self.job.calls[0], ("vl", "后"))
+        self.assertEqual(self.job.calls[0], ("vl", [dict(start_time=0., end_time=1., text="后")]))
+
+    def test_timestamp_only_change_invalidates_asr_cache(self):
+        def timing(start):
+            return json.dumps([dict(start_time=start, end_time=1, text="同样的口播")])
+        self.db.execute("UPDATE tblXwFinishedVideo SET asr_result=?,asr_status=1", (timing(0),))
+        with patch("xwsem.media.probe", return_value={"seconds": 2, "audio": True}):
+            self.init()
+            self.db.execute("UPDATE tblXwFinishedVideo SET asr_result=?,update_time=101 WHERE id=1", (timing(.2),))
+            self.db.execute("UPDATE tblXwFinishedVideo SET asr_result=?,update_time=101 WHERE id=2", (timing(0.),))
+            result = self.apply(self.export())
+        self.assertEqual(result["stats"]["queries"], 1)
+        self.assertEqual(self.job.downloads, ["A"])
+        self.assertEqual(self.job.calls[0][1][0]["start_time"], .2)
+        self.assertEqual(self.job.calls[1][1]["script"], "同样的口播")
 
     def test_failures_do_not_commit_and_retry(self):
         initial = self.init()

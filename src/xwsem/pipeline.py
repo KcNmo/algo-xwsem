@@ -21,7 +21,7 @@ from .features.spec import configure, embedding_input, validate_output
 from .features.version import descriptor, feature_spec, ids, versions
 from .finished_range import FinishedRange
 from .models import Workers
-from .records import DIMS, digest, encode, script, sha
+from .records import DIMS, digest, encode, script_text, sha, transcript_input
 
 
 @contextmanager
@@ -97,7 +97,7 @@ class Batch:
                 seconds = info["seconds"]
                 inputs = item.inputs
                 if inputs is None:
-                    inputs = script(row, seconds) if info["audio"] and self.cfg["reuse_asr"] else ""
+                    inputs = transcript_input(row, seconds) if info["audio"] and self.cfg["reuse_asr"] else ""
                 uid, key = ids(self.job.desc, row, cid, inputs)
                 if key in self.reusable:
                     stage = "reuse"
@@ -128,7 +128,8 @@ class Batch:
                     if facts is None:
                         facts = dict(content_id=cid, bytes=size, duration_s=seconds, frames=count)
                         if self.job.is_base:
-                            facts.update(understanding_id=uid, asr_origin=origin, script=inputs or None)
+                            facts.update(understanding_id=uid, asr_origin=origin, script=script_text(inputs) or None,
+                                         asr_segments=inputs if isinstance(inputs, list) else None)
                         else:
                             facts.update(dependency_id=uid)
                         if "vl" in self.cfg["gpus"]:

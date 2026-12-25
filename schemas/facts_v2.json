@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "去重的内容理解和转写 v2",
+  "type": "object",
+  "properties": {
+    "feature_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "content_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "pos": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "understanding_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "fields": {
+      "$ref": "understanding_v2.json"
+    },
+    "script": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "asr_origin": {
+      "enum": [
+        "no_track",
+        "xwmis",
+        "qwen_asr",
+        "empty_asr"
+      ]
+    },
+    "duration_s": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "frames": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "asr_segments": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "start_time",
+          "end_time",
+          "text"
+        ],
+        "properties": {
+          "start_time": {
+            "type": "number",
+            "minimum": 0
+          },
+          "end_time": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "feature_id",
+    "content_id",
+    "pos",
+    "understanding_id",
+    "fields",
+    "script",
+    "asr_origin",
+    "duration_s",
+    "frames",
+    "bytes",
+    "asr_segments"
+  ]
+}

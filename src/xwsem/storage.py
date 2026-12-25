@@ -78,8 +78,10 @@ def compare(chunks, size, digest):
 
 def upload_checked(client, cfg, path, key, receipt=None, *, advance=False, etag=None):
     """除发布指针外均禁止覆盖。重试也必须下载核验。"""
-    if advance and not key.endswith("/library/latest.json"):
-        raise ValueError("仅可更新素材库发布指针")
+    pointer = key.endswith("/library/latest.json") or re.search(
+        r"/reports/(?:(?:assets/(?:scopes/[\w~-]+/)?|by-batch/)[\w~-]+/)?latest\.json$", key)
+    if advance and not pointer:
+        raise ValueError("仅可更新素材库或报告发布指针")
     validate_output(cfg)
     dest = cfg["output"]
     params = {"Bucket": dest["bucket"], "Key": key}
@@ -93,7 +95,7 @@ def upload_checked(client, cfg, path, key, receipt=None, *, advance=False, etag=
         try:
             try:
                 options = {} if advance else {"ForbidOverwrite": "true"}
-                if key.endswith("/library/latest.json"):
+                if pointer:
                     options["CacheControl"] = "no-cache"
                     if advance and etag:
                         options["IfMatch"] = etag

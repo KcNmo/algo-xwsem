@@ -17,7 +17,7 @@ from xwsem.resources import ROOT
 
 class RangeTest(unittest.TestCase):
     def test_manual_sql_and_default_config_have_same_inclusive_dates(self):
-        config = export_snapshot.load_config(ROOT / "configs/export.defaults.json")
+        config = export_snapshot.load_config(ROOT / "configs/defaults/export.json")
         dates = FinishedRange.from_config(config)
         self.assertEqual(dates.record(), dict(start_date="2026-12-09", end_date="2026-12-23"))
         self.assertEqual(dates.start_s, 1796745600)
@@ -31,7 +31,7 @@ class RangeTest(unittest.TestCase):
 
     def test_daily_sql_still_exports_all_dates(self):
         sql = (ROOT / "docs/xwsem-finished-snapshot-df.spark.sql").read_text()
-        for value in export_snapshot.load_config(ROOT / "configs/export.defaults.json")["finished_time_range"].values():
+        for value in export_snapshot.load_config(ROOT / "configs/defaults/export.json")["finished_time_range"].values():
             self.assertNotIn(value, sql)
         self.assertNotIn("start_date", sql)
         self.assertNotIn("end_date", sql)

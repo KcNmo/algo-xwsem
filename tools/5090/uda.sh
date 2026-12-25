@@ -13,7 +13,7 @@ case "${1:-}" in
   ./tools/5090/uda.sh backfill --days 15 --dry-run  预估向前回补 15 天
   ./tools/5090/uda.sh backfill --start-date YYYY-MM-DD --end-date YYYY-MM-DD --dry-run
   ./tools/5090/uda.sh status                        查看共用库和待续跑任务
-update 和 backfill 默认发布，--local-only 仅本机提交。回补预估后去掉 --dry-run 执行。
+update、daily 和 backfill 默认发布。增量默认评测，--no-report 跳过，回补按需使用 --with-report。--local-only 仅本机提交。回补预估后去掉 --dry-run 执行。
 HELP
     exit 0 ;;
   status) exec bash "$runner" "$@" ;;

@@ -1,24 +1,26 @@
 # algo-xwsem
 
-一期离线完成视频理解、向量化与重复度评测。输入来自 xwmis 授权清单和 COS 原片。八卡推理输出五组 18 个字段、ASR 原文和 10 路 FP16 向量。CPU 扫描指定历史快照，分别统计命中的业务 ID 与不同文件。无需 xwmis 下发请求、Redis、向量数据库或常驻 API。
+一期离线完成视频理解、向量化与重复度评测。输入来自 xwmis 授权清单和 COS 原片。八卡推理输出七组 26 个字段、ASR 正文及可用的分句时间和 10 路 FP16 向量，合计 1536 维。CPU 扫描指定历史快照，分别统计命中的业务 ID 与不同文件。无需 xwmis 下发请求、Redis、向量数据库或常驻 API。
 
 - [统一目录、COS 消费协议、旧库迁移与换机恢复](docs/library.md)
 - [腾讯云 8 × RTX 5090 执行手册](docs/phase1-tencent-cloud-5090.md) · [按数据来源选脚本](tools/5090/README.md) · [通用入口](tools/run_phase1.sh)
-- [COS 原片、DMP 私有桶与 ZOS 边车配置](configs/storage.example.json) · [上传及回读验收](tools/storage_check.py)
+- [COS 原片、DMP 私有桶与 ZOS 边车配置](configs/defaults/storage.json) · [上传及回读验收](tools/storage_check.py)
 - [UDA 成片每日全量导出 SQL](docs/xwsem-finished-snapshot-df.spark.sql) · [5090 通过 COS SDK 下载清单](docs/phase1-export.md#uda-每日成片清单)
 - [UDA 手动指定日期导出 CSV](docs/xwsem-finished-snapshot-range.spark.sql) · [非 DMP 源桶和本地 CSV 导入](docs/phase1-csv-import.md)
-- [数据准备与全量导出](docs/phase1-export.md) · [默认导出配置](configs/export.defaults.json)
+- [数据准备与全量导出](docs/phase1-export.md) · [默认导出配置](configs/defaults/export.json)
 - [八卡回填、COS 暂存与断点恢复](docs/phase1-backfill.md)
 - [每日增量更新、定时调度和全量对账](docs/phase1-daily-sync.md)
 - [特征组、独立版本与按需回填](docs/phase1-features.md) · [基础任务声明](configs/features/base.json)
 - [一期评分、校准与报告说明](docs/phase1-evaluation.md)
 - [业务选片报告与复核示例](docs/business-report.md) · [业务文案与展示配置](configs/business.json)
-- [内容理解示例](docs/examples/understanding_v1.json) · [JSON Schema](schemas/understanding_v1.json) · [提示词](prompts/understanding_v1.txt)
+- [V2 字段字典](docs/understanding-v2.md) · [内容理解示例](docs/examples/understanding_v2.json) · [JSON Schema](schemas/understanding_v2.json) · [通用提示词](prompts/understanding_v2.txt) · [教育规则](prompts/education_v1.txt)
 - [推理配置](configs/inference.json) · [向量构造配置](configs/embedding.json) · [评分配置](configs/similarity.json) · [三期规划](docs/offline-video-evaluation.md)
 
 ## 5090 工作目录与运行入口
 
 项目工作目录为 `/data/rd/dingqingguo01/algo-xwsem`。运行数据默认存放在 `/data/xwsem`，通过 `XWSEM_DATA_ROOT` 可指定其他绝对路径。已有 `work/base` 时先按[迁移说明](docs/library.md)接入旧特征，避免重新建库。
+
+导出和存储的默认配置集中在 [configs/defaults/](configs/defaults/)。本机覆盖文件仍放在 `configs/export.json` 和 `configs/storage.json`，由 Git 忽略。环境变量 `XWSEM_EXPORT_CONFIG` 和 `XWSEM_STORAGE_CONFIG` 指定的路径优先于本机文件。请勿将凭证写入默认配置。
 
 ```bash
 cd /data/rd/dingqingguo01/algo-xwsem
@@ -34,7 +36,7 @@ bash tools/run_phase1.sh status
 bash tools/run_phase1.sh setup-storage
 bash tools/run_phase1.sh storage-check
 
-# 首次建库，之后自动增量。默认发布至 DMP，不自动生成报告
+# 首次建库，之后自动增量。默认发布至 DMP，有新增或特征变化时自动评测并发布日报
 ./tools/5090/uda.sh update
 
 # 可选，预估后向前补 30 天。每次成功执行 --days 都会继续向前推进
@@ -47,14 +49,15 @@ bash tools/run_phase1.sh status
 
 # 可选，完整对账或按指定成片进行评测
 ./tools/5090/uda.sh update --reconcile
-bash tools/run_phase1.sh report --query-id 956012340000000001
+./tools/5090/evaluate.sh --query-id 956012340000000001
+./tools/5090/evaluate.sh get --asset-id 956012340000000001
 ```
 
-`update`、`backfill` 和 `import` 默认发布到同一个 `xwsem/library/latest.json`，加 `--local-only` 仅本机提交，后续用 `publish` 补发。`all`、`daily` 和 `sync` 保持显式 `--publish`。详见[指定日期、按月回补和故障恢复](docs/phase1-daily-sync.md#历史回补)。
+`update`、`backfill` 和 `import` 默认发布到同一个 `xwsem/library/latest.json`，加 `--local-only` 仅本机提交，后续用 `publish` 补发。`daily` 和 `sync` 默认发布，分阶段的 `all` 和 `resume` 用 `--publish`。评测只对照同一授权域内的历史库，排除整批待评 ID，按全库、专辑内、跨专辑统计。见[报告查询和补传](docs/phase1-tencent-cloud-5090.md#从-cos-按批次或素材-id-读取)。详见[指定日期、按月回补和故障恢复](docs/phase1-daily-sync.md#历史回补)。
 
 ## 查看业务报告
 
-执行 `xwsem evaluate` 后，浏览器直接打开输出目录的 **`business_report.html`**。投放同学可按重复程度、类型和建议筛选，编导可点击素材查看与同一条历史片的差异。用 **`business_summary.csv`** 交接全批次选片表。原技术报告仍然保留。
+执行 `xwsem evaluate` 后，浏览器直接打开输出目录的 **`business_report.html`**。可按重复程度、类型和建议筛选，点击素材查看双方的模型摘要和[七项教育内容对比](docs/phase1-evaluation.md#教育内容对比)。教育类型只供复核，沿用原有向量、分数和重复率。用 **`business_summary.csv`** 交接全批次选片表。服务可[从 COS 按批次或素材 ID 读取](docs/phase1-tencent-cloud-5090.md#从-cos-按批次或素材-id-读取)。
 
 已有一期技术报告时，可单独生成业务文件，无需模型、GPU、快照或 COS。输出目录须尚未创建。
 

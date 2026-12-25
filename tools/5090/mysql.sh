@@ -11,10 +11,10 @@ case "${1:-}" in
   ./tools/5090/mysql.sh update --reconcile      已建库后做完整对账
   ./tools/5090/mysql.sh daily --publish         同机更新、生成日报并发布
   ./tools/5090/mysql.sh update --preexported    5090 用内网机已导出的首次清单建库
-  ./tools/5090/mysql.sh sync --batch 批次ID --publish --no-report
+  ./tools/5090/mysql.sh sync --batch 批次ID
   ./tools/5090/mysql.sh status                  查看共用库
 内网导出机可用 setup-export、export 和 export-daily。分机时手动传输清单和同名摘要。
-update 默认发布，--local-only 仅本机提交。已切换到 UDA 的库请用 uda.sh。
+update、daily、sync 默认发布，增量评测加 --no-report 可跳过，--local-only 仅本机提交。已切换到 UDA 的库请用 uda.sh。
 HELP
     exit 0 ;;
   status|setup-export|export-daily|sync) exec bash "$runner" "$@" ;;

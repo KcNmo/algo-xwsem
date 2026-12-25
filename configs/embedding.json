@@ -1,8 +1,8 @@
 {
   "instruction": "Represent the user's input.",
   "dimensions": {
-    "video": 512, "script": 512, "creative_idea": 256, "hook": 256, "story": 256,
-    "pain": 256, "solution": 256, "benefit": 256, "proof": 256, "presentation": 256
+    "video": 256, "script": 256, "creative_idea": 128, "hook": 128, "story": 128,
+    "pain": 128, "solution": 128, "benefit": 128, "proof": 128, "presentation": 128
   },
   "sources": {
     "creative_idea": ["creative.creative_idea"],

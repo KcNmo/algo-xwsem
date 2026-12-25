@@ -8,6 +8,7 @@ from jsonschema import Draft202012Validator
 from ..embedding.builder import DIMS, build
 from ..resources import ROOT
 from ..layout import data_root
+from ..understanding.validator import VERSION, validate
 
 NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
 ENGINES = {"base": ("vl", "emb", "asr"), "vl": ("vl",),
@@ -31,7 +32,7 @@ def check(task):
     keys = {"feature_group", "engine", "schema_version"}
     if group == "base":
         keys.update(("understanding_revision", "embedding_revision"))
-        if task["schema_version"] != 1:
+        if task["schema_version"] != VERSION:
             raise ValueError("基础结构版本不兼容")
     else:
         keys.update(("revision", "inputs"))
@@ -90,8 +91,7 @@ def configure(cfg, feature="base"):
 
 def validate_output(task, fields):
     if task["engine"] == "base":
-        from ..understanding.validator import validate
-        return validate(fields)
+        return validate(fields, task.get("schema_version", VERSION))
     if not Draft202012Validator(task["schema"]).is_valid(fields):
         raise ValueError("invalid_feature_output")
     return fields
